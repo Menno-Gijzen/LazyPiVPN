@@ -1,0 +1,107 @@
+// Package pivpn implements the backend for a PiVPN (OpenVPN) install.
+package pivpn
+
+import (
+	"fmt"
+	"path"
+	"strconv"
+	"strings"
+
+	"lazypivpn/internal/backend"
+	"lazypivpn/internal/config"
+	"lazypivpn/internal/openvpn"
+	"lazypivpn/internal/sys"
+)
+
+const (
+	defaultSetupVars  = "/etc/pivpn/openvpn/setupVars.conf"
+	defaultServerConf = "/etc/openvpn/server.conf"
+	defaultPKIDir     = "/etc/openvpn/easy-rsa/pki"
+	defaultUnit       = "openvpn@server"
+)
+
+// PiVPN is the PiVPN backend.
+type PiVPN struct{ paths backend.Paths }
+
+var _ backend.Backend = (*PiVPN)(nil)
+
+// parseVars parses shell-style KEY=value lines; array values are ignored.
+func parseVars(b []byte) map[string]string {
+	m := map[string]string{}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.HasPrefix(v, "(") {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+			v = v[1 : len(v)-1]
+		}
+		m[strings.TrimSpace(k)] = v
+	}
+	return m
+}
+
+func orDefault(v, def string) string {
+	if v != "" {
+		return v
+	}
+	return def
+}
+
+// Detect reads setupVars and server.conf; non-empty cfg paths override.
+func Detect(cfg config.Config, fsys sys.FS) (*PiVPN, error) {
+	svPath := orDefault(cfg.SetupVars, defaultSetupVars)
+	raw, err := fsys.ReadFile(svPath)
+	if err != nil {
+		return nil, fmt.Errorf("read setupVars %s: %w", svPath, err)
+	}
+	vars := parseVars(raw)
+	if vpn := vars["VPN"]; vpn != "openvpn" {
+		if vpn == "" {
+			return nil, fmt.Errorf("%s: VPN not set", svPath)
+		}
+		return nil, fmt.Errorf("unsupported PiVPN protocol %q (only openvpn is supported, not wireguard)", vpn)
+	}
+	if vars["install_user"] == "" || vars["install_home"] == "" {
+		return nil, fmt.Errorf("%s: install_user/install_home missing", svPath)
+	}
+
+	scPath := orDefault(cfg.ServerConf, defaultServerConf)
+	scRaw, err := fsys.ReadFile(scPath)
+	if err != nil {
+		return nil, fmt.Errorf("read server.conf %s: %w", scPath, err)
+	}
+	sc, err := openvpn.ParseServerConf(scRaw)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", scPath, err)
+	}
+
+	return &PiVPN{paths: backend.Paths{
+		ServerConf:  scPath,
+		CCDDir:      orDefault(cfg.CCDDir, sc.CCDDir),
+		PKIDir:      orDefault(cfg.PKIDir, defaultPKIDir),
+		StatusFile:  orDefault(cfg.StatusFile, sc.StatusFile),
+		OvpnDir:     orDefault(cfg.OvpnDir, path.Join(vars["install_home"], "ovpns")),
+		Unit:        orDefault(cfg.Unit, defaultUnit),
+		InstallUser: vars["install_user"],
+	}}, nil
+}
+
+func (p *PiVPN) Name() string         { return "pivpn" }
+func (p *PiVPN) Paths() backend.Paths { return p.paths }
+func (p *PiVPN) OvpnPath(name string) string {
+	return path.Join(p.paths.OvpnDir, name+".ovpn")
+}
+
+func (p *PiVPN) AddCommand(name string, days int) []string {
+	return []string{"pivpn", "add", "-n", name, "nopass", "-d", strconv.Itoa(days)}
+}
+
+func (p *PiVPN) RevokeCommand(name string) []string {
+	return []string{"pivpn", "revoke", "-n", name, "-y"}
+}
