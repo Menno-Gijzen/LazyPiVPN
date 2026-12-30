@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -431,7 +432,17 @@ func changeLines(p model.Plan) []string {
 		switch {
 		case c.Kind == "command":
 			l = append(l, changeIndent+styDim.Render("$ "+strings.Join(c.Args, " ")))
-			if c.Content != "" { // stdin, e.g. the rules iptables-restore loads
+			if c.Content != "" && slices.Contains(c.Args, "--test") {
+				// dry run of the complete file: a summary, the block diff is at the write step
+				msg := fmt.Sprintf("validates the complete new %s (%d lines)", rulesV4, len(strings.Split(strings.TrimRight(c.Content, "\n"), "\n")))
+				for j, w := range p.Changes {
+					if w.Kind == "write" && w.Path == rulesV4 {
+						msg += fmt.Sprintf("; the lazypivpn block change is shown at step %d", j+1)
+						break
+					}
+				}
+				l = append(l, changeIndent+styDim.Render(msg))
+			} else if c.Content != "" { // stdin, e.g. the rules iptables-restore loads
 				l = append(l, changeIndent+styDim.Render("rules loaded from stdin:"))
 				for _, x := range strings.Split(strings.TrimRight(c.Content, "\n"), "\n") {
 					l = append(l, changeIndent+styConnected.Render("| "+x))

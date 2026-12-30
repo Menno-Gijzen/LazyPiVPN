@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"lazypivpn/internal/access"
@@ -492,5 +494,32 @@ func TestWaitApply_BlocksUntilApplyDone(t *testing.T) {
 	case <-waited:
 	case <-time.After(5 * time.Second):
 		t.Fatal("WaitApply did not return after the apply")
+	}
+}
+
+func TestChangeLines_DryRunStdinIsSummarised(t *testing.T) {
+	var rules []string
+	for i := 0; i < 40; i++ {
+		rules = append(rules, fmt.Sprintf(":ufw-fake-chain-%d - [0:0]", i))
+	}
+	content := strings.Join(rules, "\n") + "\n"
+	p := model.Plan{Changes: []model.Change{
+		{Kind: "write", Path: "/var/backups/x", Summary: "Back up " + rulesV4, Content: "old\n"},
+		{Kind: "command", Summary: "Validate", Args: []string{"iptables-restore", "--test"}, Content: content},
+		{Kind: "write", Path: rulesV4, Summary: "Write rules", Content: "# BEGIN lazypivpn\n# END lazypivpn\n"},
+		{Kind: "command", Summary: "Load", Args: []string{"iptables-restore", "--noflush"}, Content: "-A LAZYPIVPN -j DROP\n"},
+	}}
+	out := flat(ansi.Strip(strings.Join(changeLines(p), "\n")))
+	mustContain(t, out, "validates the complete new /etc/iptables/rules.v4 (40 lines); the lazypivpn block change is shown at step 3",
+		"$ iptables-restore --noflush", "| -A LAZYPIVPN -j DROP")
+	if strings.Contains(out, "ufw-fake-chain") {
+		t.Error("dry-run stdin lines are printed")
+	}
+	// no rules.v4 write in the plan: the step reference is omitted
+	p.Changes = p.Changes[1:2]
+	out = flat(ansi.Strip(strings.Join(changeLines(p), "\n")))
+	mustContain(t, out, "(40 lines)")
+	if strings.Contains(out, "shown at step") {
+		t.Error("step reference without a rules.v4 write")
 	}
 }
