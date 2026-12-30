@@ -42,6 +42,9 @@ type Snapshot struct {
 	Hooks     access.Hooks
 	Takeover  []access.Candidate
 	Warnings  []string
+	// UsedIPs are the VPN IPs a new fixed IP must not take: ccd IPs, live
+	// session IPs and the server's address (what the plans check).
+	UsedIPs []netip.Addr
 }
 
 // state is what plans are built from: the last successful Snapshot.
@@ -52,6 +55,9 @@ type state struct {
 	piAddrs  []netip.Addr
 	hooks    access.Hooks
 	hooksErr error
+	// sessionIPs are the VPN IPs of every live session in the status file
+	// (also revoked or ccd-less profiles holding a pool address).
+	sessionIPs []netip.Addr
 	// rulesV4 is the file the access limits were read from; accessErr is set
 	// when it could not be read or parsed (limits unknown: firewall plans refuse).
 	rulesV4   []byte
@@ -68,6 +74,9 @@ type Service struct {
 
 	mu   sync.Mutex
 	last *state
+	// seq numbers snapshots in start order; lastSeq is the seq of last. A
+	// snapshot that started before the stored one never replaces it.
+	seq, lastSeq uint64
 
 	// journal cache (guarded by jmu)
 	jmu      sync.Mutex
@@ -177,6 +186,10 @@ func (s *Service) journal(ctx context.Context, force bool) ([]model.LogEvent, er
 }
 
 func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
+	s.mu.Lock()
+	s.seq++
+	mySeq := s.seq
+	s.mu.Unlock()
 	var snap Snapshot
 	warn := func(f string, a ...any) { snap.Warnings = append(snap.Warnings, fmt.Sprintf(f, a...)) }
 	paths := s.b.Paths()
@@ -215,6 +228,9 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 		st.accessErr = fmt.Errorf("cannot parse the lazypivpn block in %s: %w", rulesV4Path, err)
 		warn("cannot parse the lazypivpn block in %s: %v (access limits unknown; firewall changes are blocked until it is fixed)", rulesV4Path, err)
 		accessByName = nil
+	} else if err := access.CheckOutsideBlock(rulesV4, s.cfg.Chain, s.inChain()); err != nil {
+		st.accessErr = err
+		warn("%v: firewall changes are blocked until it is fixed (restore a backup or move the lines into the block)", err)
 	}
 	st.rulesV4 = rulesV4
 
@@ -238,6 +254,9 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 	sessByName := map[string]model.Session{}
 	for _, se := range sessions {
 		sessByName[se.Name] = se
+		if se.VPNIP.IsValid() {
+			st.sessionIPs = append(st.sessionIPs, se.VPNIP)
+		}
 	}
 
 	journal, jerr := s.journal(ctx, force)
@@ -283,6 +302,7 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 		}
 	}
 	st.profiles = append([]model.Profile(nil), snap.Profiles...)
+	snap.UsedIPs = st.usedIPs()
 
 	// Pi addresses (targets on these go to the input chain)
 	if ipOut, err := s.r.Run(ctx, "ip", "-4", "-o", "addr", "show"); err != nil {
@@ -309,7 +329,9 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 	}
 
 	s.mu.Lock()
-	s.last = st
+	if mySeq > s.lastSeq { // an older snapshot finishing late must not win
+		s.last, s.lastSeq = st, mySeq
+	}
 	s.mu.Unlock()
 	return snap, nil
 }

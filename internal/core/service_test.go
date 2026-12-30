@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -193,5 +194,63 @@ func TestSnapshot_JournalCachedAndIncremental(t *testing.T) {
 	}
 	if journalCount(e, "journalctl") != 3 {
 		t.Error("force did not re-read the journal")
+	}
+}
+
+// blockingRunner blocks the first call of block until release is closed.
+type blockingRunner struct {
+	mu      sync.Mutex
+	fake    *sys.FakeRunner
+	block   string
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return b.RunStdin(ctx, "", name, args...)
+}
+
+func (b *blockingRunner) RunStdin(ctx context.Context, stdin, name string, args ...string) ([]byte, error) {
+	if name == b.block {
+		first := false
+		b.once.Do(func() { first = true })
+		if first {
+			close(b.started)
+			<-b.release
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.fake.RunStdin(ctx, stdin, name, args...)
+}
+
+// TestSnapshot_OlderResultNeverReplacesNewer pins M1: a snapshot that started
+// before another one and finishes after it must not overwrite the cache.
+func TestSnapshot_OlderResultNeverReplacesNewer(t *testing.T) {
+	e := newEnv(t, nil)
+	br := &blockingRunner{fake: e.fake, block: "ip", started: make(chan struct{}), release: make(chan struct{})}
+	e.svc.r = br
+	done := make(chan error)
+	go func() { // slow tick refresh: reads the ccd files, then blocks
+		_, err := e.svc.Snapshot(context.Background())
+		done <- err
+	}()
+	<-br.started
+	// meanwhile alice's ccd changes and a forced refresh (after an Apply) completes
+	e.fsys.WriteFile("/etc/openvpn/ccd/alice-phone", []byte("ifconfig-push 10.8.0.9 255.255.255.0\n"), 0o644)
+	if _, err := e.svc.SnapshotForce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	close(br.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	st, err := e.svc.snapshotState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.find("alice-phone"); p.VPNIP != netip.MustParseAddr("10.8.0.9") {
+		t.Fatalf("older snapshot replaced the newer one: alice at %s", p.VPNIP)
 	}
 }

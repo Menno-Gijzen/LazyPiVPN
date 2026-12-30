@@ -444,9 +444,9 @@ type Takeover struct {
 // NewRulesV4 is oldRulesV4 with exactly the candidate's lines removed; each
 // must occur exactly once in its table section. Nothing is changed.
 //
-// core.PlanTakeover composes the apply order: Backup, LivePlan, HookPlan
-// (the new limits are live first), Removals, CCD, PersistPlan(NewRulesV4 with
-// the regenerated block). Without a ccd file the client is pinned to c.VPNIP
+// core.PlanTakeover composes the apply order: Backup, PersistPlan's backup
+// and --test (of NewRulesV4 with the regenerated block), LivePlan, HookPlan
+// (the new limits are live first), Removals, CCD, PersistPlan's write. Without a ccd file the client is pinned to c.VPNIP
 // with mask 255.255.255.0: the caller must pass an IP that is fixed (ccd or
 // ipalloc), not a dynamic-pool address.
 func TakeoverPlan(c Candidate, fsys sys.FS, ccdDir, backupDir string, oldRulesV4 []byte, now time.Time) (Takeover, error) {

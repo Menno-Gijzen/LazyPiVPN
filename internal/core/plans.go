@@ -72,8 +72,33 @@ func (st *state) entries() map[string]entry {
 }
 
 type firewall struct {
-	live, hooks, persist []model.Change
-	block                string // the rules.v4 block
+	live, hooks []model.Change
+	persist     access.Persist
+	block       string // the rules.v4 block
+}
+
+// around assembles a firewall plan in the ruled order: rules.v4 backup and
+// iptables-restore --test first (nothing live changes if the new file is
+// rejected), then the live load and the hooks, then mid (pivpn, ccd writes,
+// takeover removals), then the rules.v4 write.
+func (fw firewall) around(mid ...model.Change) []model.Change {
+	out := fw.persist.Prep()
+	out = append(out, fw.live...)
+	out = append(out, fw.hooks...)
+	out = append(out, mid...)
+	return append(out, fw.persist.Write)
+}
+
+// accessRefusal is why firewall plans are refused while the rules.v4 block
+// cannot be trusted (nil = fine).
+func accessRefusal(st *state) error {
+	switch {
+	case st.accessErr == nil:
+		return nil
+	case errors.Is(st.accessErr, access.ErrOutsideBlock):
+		return st.accessErr
+	}
+	return fmt.Errorf("firewall block unreadable (%v): fix %s first", st.accessErr, rulesV4Path)
 }
 
 // firewallPlan regenerates the whole firewall (every client's rules) from
@@ -81,8 +106,8 @@ type firewall struct {
 // only if withHooks.
 func (s *Service) firewallPlan(st *state, entries map[string]entry, withHooks bool) (firewall, error) {
 	var fw firewall
-	if st.accessErr != nil {
-		return fw, fmt.Errorf("firewall block unreadable (%v): fix %s first", st.accessErr, rulesV4Path)
+	if err := accessRefusal(st); err != nil {
+		return fw, err
 	}
 	if st.hooksErr != nil {
 		return fw, fmt.Errorf("firewall state unknown (%v): refresh and retry", st.hooksErr)
@@ -127,13 +152,6 @@ func (s *Service) firewallPlan(st *state, entries map[string]entry, withHooks bo
 	return fw, err
 }
 
-func (fw firewall) all() []model.Change {
-	var out []model.Change
-	out = append(out, fw.live...)
-	out = append(out, fw.hooks...)
-	return append(out, fw.persist...)
-}
-
 func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
 // newPlan assembles a plan and its guards: rules.v4 as the snapshot saw it
@@ -161,6 +179,30 @@ func (s *Service) newPlan(st *state, title string, changes []model.Change, firew
 		}
 	}
 	return p, nil
+}
+
+// restartChange restarts the OpenVPN service; why completes "Restart <unit> ...".
+func (s *Service) restartChange(why string) model.Change {
+	unit := s.b.Paths().Unit
+	return model.Change{Kind: "command", Args: []string{"systemctl", "restart", unit},
+		Summary: "Restart " + unit + " " + why + " (all clients reconnect briefly)"}
+}
+
+// usedIPs are the VPN IPs a new fixed IP must not take: every ccd IP, every
+// live session's IP (dynamic pool addresses included, revoked profiles too)
+// and the server's own address.
+func (st *state) usedIPs() []netip.Addr {
+	var used []netip.Addr
+	for _, p := range st.profiles {
+		if p.VPNIP.IsValid() {
+			used = append(used, p.VPNIP)
+		}
+	}
+	used = append(used, st.sessionIPs...)
+	if st.network.IsValid() {
+		used = append(used, st.network.Masked().Addr().Next())
+	}
+	return used
 }
 
 func (s *Service) ccdPath(name string) string { return path.Join(s.b.Paths().CCDDir, name) }
@@ -226,13 +268,7 @@ func (s *Service) PlanAddLimited(name string, days int, ip netip.Addr, targets [
 			return model.Plan{}, fmt.Errorf("target %s: %w", t.IP, err)
 		}
 	}
-	var used []netip.Addr
-	for _, p := range st.profiles {
-		if p.VPNIP.IsValid() {
-			used = append(used, p.VPNIP)
-		}
-	}
-	vip, err := access.AllocIP(st.network, used, ip)
+	vip, err := access.AllocIP(st.network, st.usedIPs(), ip)
 	if err != nil {
 		return model.Plan{}, err
 	}
@@ -244,12 +280,14 @@ func (s *Service) PlanAddLimited(name string, days int, ip netip.Addr, targets [
 		return model.Plan{}, err
 	}
 	ccd := openvpn.CCD{VPNIP: vip, Mask: maskString(st.network.Bits()), SplitTunnel: true, Routes: distinctIPs(targets)}
-	changes := []model.Change{
+	// The limits go live before the profile exists: rules for an IP nobody
+	// holds are harmless, and the device can never connect unconfined.
+	changes := fw.around(
 		s.addChange(name, days),
-		{Kind: "write", Path: s.ccdPath(name), Content: string(ccd.Render()), Perm: 0o644,
+		model.Change{Kind: "write", Path: s.ccdPath(name), Content: string(ccd.Render()), Perm: 0o644,
 			Summary: fmt.Sprintf("Set VPN IP %s and split tunnel to the allowed targets in %s", vip, s.ccdPath(name))},
-	}
-	return s.newPlan(st, "Add limited profile "+name, append(changes, fw.all()...), true)
+	)
+	return s.newPlan(st, "Add limited profile "+name, changes, true)
 }
 
 func (s *Service) PlanEditAccess(name string, a model.Access) (model.Plan, error) {
@@ -273,7 +311,7 @@ func (s *Service) PlanEditAccess(name string, a model.Access) (model.Plan, error
 		return model.Plan{}, fmt.Errorf("read ccd for %s: %w", name, rerr)
 	}
 	entries := st.entries()
-	var changes []model.Change
+	var changes, tail []model.Change
 	if a.Limited {
 		if len(a.Targets) == 0 {
 			return model.Plan{}, errors.New("limited access needs at least one target")
@@ -285,16 +323,15 @@ func (s *Service) PlanEditAccess(name string, a model.Access) (model.Plan, error
 		}
 		vip := cc.VPNIP
 		if !vip.IsValid() {
-			var used []netip.Addr
-			for _, q := range st.profiles {
-				if q.VPNIP.IsValid() {
-					used = append(used, q.VPNIP)
-				}
-			}
-			if vip, err = access.AllocIP(st.network, used, netip.Addr{}); err != nil {
+			if vip, err = access.AllocIP(st.network, st.usedIPs(), netip.Addr{}); err != nil {
 				return model.Plan{}, err
 			}
 			cc.VPNIP, cc.Mask = vip, maskString(st.network.Bits())
+		}
+		if p.Session != nil && p.Session.VPNIP != vip {
+			// The device holds another address now, so the new rules would
+			// miss it: restart so it reconnects on its fixed IP.
+			tail = append(tail, s.restartChange(fmt.Sprintf("so %s reconnects on its fixed VPN IP %s", name, vip)))
 		}
 		cc.SplitTunnel, cc.Routes = true, distinctIPs(a.Targets)
 		entries[name] = entry{ip: vip, acc: a}
@@ -312,7 +349,7 @@ func (s *Service) PlanEditAccess(name string, a model.Access) (model.Plan, error
 	if err != nil {
 		return model.Plan{}, err
 	}
-	return s.newPlan(st, "Change access of "+name, append(changes, fw.all()...), true)
+	return s.newPlan(st, "Change access of "+name, append(fw.around(changes...), tail...), true)
 }
 
 func (s *Service) PlanRevoke(name string) (model.Plan, error) {
@@ -325,12 +362,12 @@ func (s *Service) PlanRevoke(name string) (model.Plan, error) {
 		return model.Plan{}, err
 	}
 	changes := []model.Change{{Kind: "command", Args: s.b.RevokeCommand(name), Summary: "Revoke profile " + name + " with pivpn"}}
-	if p.Session != nil {
+	if p.Session != nil || p.Access.Limited {
 		// The CRL is only checked on new TLS handshakes: restart so the revoked,
-		// still-connected device is dropped (and its rules can go).
-		unit := s.b.Paths().Unit
-		changes = append(changes, model.Change{Kind: "command", Args: []string{"systemctl", "restart", unit},
-			Summary: "Restart " + unit + " so the revoked device is disconnected (all clients reconnect briefly)"})
+		// still-connected device is dropped (and its rules can go). A limited
+		// profile always restarts: it may have connected after the last
+		// refresh, and its limits are removed below.
+		changes = append(changes, s.restartChange("so the revoked device is disconnected"))
 	}
 	if _, err := s.fsys.Stat(s.ccdPath(name)); err == nil {
 		changes = append(changes, model.Change{Kind: "delete", Path: s.ccdPath(name), Summary: "Delete " + s.ccdPath(name)})
@@ -342,7 +379,8 @@ func (s *Service) PlanRevoke(name string) (model.Plan, error) {
 		if err != nil {
 			return model.Plan{}, err
 		}
-		changes = append(changes, fw.all()...)
+		// exception to the usual order: the limits go only after the session is gone
+		changes = append(changes, fw.around()...)
 	}
 	if p.OvpnPath != "" {
 		changes = append(changes, model.Change{Kind: "delete", Path: p.OvpnPath, Summary: "Delete " + p.OvpnPath})
@@ -379,8 +417,8 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 	if st.hooksErr != nil {
 		return model.Plan{}, fmt.Errorf("firewall state unknown (%v): refresh and retry", st.hooksErr)
 	}
-	if st.accessErr != nil {
-		return model.Plan{}, fmt.Errorf("firewall block unreadable (%v): fix %s first", st.accessErr, rulesV4Path)
+	if err := accessRefusal(st); err != nil {
+		return model.Plan{}, err
 	}
 	if len(missingHooks(st.hooks)) == 0 {
 		return model.Plan{}, errors.New("all firewall hooks are present")
@@ -394,9 +432,10 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 }
 
 // PlanTakeover converts a client's hand-written rules into lazypivpn access.
-// Order: ccd backup, live load of ALL clients' rules (incl. the converted
-// one), missing hooks, removal of the old rules, ccd write, rules.v4. The new
-// limits are live before the old rules go.
+// Order: ccd backup, rules.v4 backup, --test of the new rules.v4, live load
+// of ALL clients' rules (incl. the converted one), missing hooks, removal of
+// the old rules, ccd write, rules.v4 write. The new limits are live before
+// the old rules go.
 func (s *Service) PlanTakeover(c access.Candidate) (model.Plan, error) {
 	st, err := s.snapshotState()
 	if err != nil {
@@ -412,8 +451,8 @@ func (s *Service) PlanTakeover(c access.Candidate) (model.Plan, error) {
 	if p.Access.Limited {
 		return model.Plan{}, fmt.Errorf("%s is already managed by lazypivpn", c.Name)
 	}
-	if st.accessErr != nil {
-		return model.Plan{}, fmt.Errorf("firewall block unreadable (%v): fix %s first", st.accessErr, rulesV4Path)
+	if err := accessRefusal(st); err != nil {
+		return model.Plan{}, err
 	}
 	oldRules := st.rulesV4 // what the limits were read from
 	tk, err := access.TakeoverPlan(c, s.fsys, s.b.Paths().CCDDir, s.cfg.BackupDir, oldRules, s.now())
@@ -427,8 +466,7 @@ func (s *Service) PlanTakeover(c access.Candidate) (model.Plan, error) {
 		return model.Plan{}, err
 	}
 	// PersistPlan read rules.v4 itself: it must be what the takeover was computed from.
-	if len(fw.persist) != 3 || fw.persist[0].Kind != "write" || fw.persist[1].Kind != "command" || fw.persist[2].Path != rulesV4Path ||
-		fw.persist[0].Content != string(oldRules) {
+	if fw.persist.Backup.Content != string(oldRules) || fw.persist.Write.Path != rulesV4Path {
 		return model.Plan{}, errors.New("unexpected persist plan or rules.v4 changed while planning; retry")
 	}
 	// The persisted file is the takeover's rules.v4 (old rules removed) with the block replaced.
@@ -436,16 +474,12 @@ func (s *Service) PlanTakeover(c access.Candidate) (model.Plan, error) {
 	if err != nil {
 		return model.Plan{}, err
 	}
-	fw.persist[1].Content, fw.persist[2].Content = string(updated), string(updated)
+	fw.persist.SetContent(string(updated))
 
 	var changes []model.Change
 	if tk.Backup != nil {
 		changes = append(changes, *tk.Backup)
 	}
-	changes = append(changes, fw.live...)
-	changes = append(changes, fw.hooks...)
-	changes = append(changes, tk.Removals...)
-	changes = append(changes, tk.CCD)
-	changes = append(changes, fw.persist...)
+	changes = append(changes, fw.around(append(tk.Removals, tk.CCD)...)...)
 	return s.newPlan(st, "Take over hand-written rules of "+c.Name, changes, true)
 }

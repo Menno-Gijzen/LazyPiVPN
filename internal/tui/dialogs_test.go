@@ -364,8 +364,8 @@ func TestPreview_ShowsRestoreRulesBlockDiffAndBackupLine(t *testing.T) {
 	v := flat(a.View())
 	mustContain(t, v,
 		"$ iptables-restore --noflush", "rules loaded from stdin:",
-		"| -A LAZYPIVPN -s 10.8.0.3/32 -d 192.0.2.50/32 -p tcp -m multiport --dports 443",
-		"+ -A LAZYPIVPN -s 10.8.0.3/32 -d 192.0.2.50/32", // block diff: new rule added
+		"| -A LAZYPIVPN -s 10.8.0.4/32 -d 192.0.2.50/32 -p tcp -m multiport --dports 443",
+		"+ -A LAZYPIVPN -s 10.8.0.4/32 -d 192.0.2.50/32", // block diff: new rule added
 		"(lazypivpn block):", "# BEGIN lazypivpn", "# END lazypivpn",
 		"backup → /var/backups/lazypivpn/rules.v4.")
 	// the old rules of the other client are unchanged context, not additions

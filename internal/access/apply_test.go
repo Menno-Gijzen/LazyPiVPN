@@ -308,10 +308,10 @@ func TestPersistPlan_BackupFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan) != 3 {
-		t.Fatalf("plan: %+v", plan)
+	b, c, w := plan.Backup, plan.Test, plan.Write
+	if pr := plan.Prep(); len(pr) != 2 || pr[0].Path != b.Path || pr[1].Args[1] != "--test" {
+		t.Errorf("prep: %+v", pr)
 	}
-	b, c, w := plan[0], plan[1], plan[2]
 	if b.Kind != "write" || b.Path != "/var/backups/lazypivpn/rules.v4.20261230-130405" || b.Content != oldRules {
 		t.Errorf("backup: %+v", b)
 	}
@@ -324,7 +324,7 @@ func TestPersistPlan_BackupFirst(t *testing.T) {
 	if c.Content != w.Content || !strings.Contains(w.Content, "# BEGIN lazypivpn") || !strings.HasPrefix(w.Content, "*filter\n:INPUT DROP") {
 		t.Errorf("content:\n%s", w.Content)
 	}
-	for _, ch := range plan {
+	for _, ch := range []model.Change{b, c, w} {
 		if ch.Summary == "" {
 			t.Errorf("no summary: %+v", ch)
 		}

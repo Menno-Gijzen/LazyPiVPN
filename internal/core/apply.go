@@ -20,15 +20,30 @@ const keepBackups = 20
 // returns how many changes succeeded; each is appended to the change log. A
 // rules.v4 backup in the plan carries the file the plan was built from: if
 // rules.v4 differs when that change is reached, the plan is stale and Apply
-// aborts before anything touches rules.v4.
+// aborts before anything touches rules.v4. The same content is checked again
+// just before the rules.v4 write, so a file edited while the plan ran is
+// never overwritten.
 func (s *Service) Apply(ctx context.Context, p model.Plan) (done int, err error) {
 	if err := s.checkGuards(p.Guards); err != nil {
 		return 0, err
 	}
 	var logErr error
+	var base *string // rules.v4 as the plan's backup saw it
 	for i, c := range p.Changes {
 		if err := ctx.Err(); err != nil {
 			return i, err
+		}
+		if s.isRulesBackup(c) {
+			base = &c.Content
+		}
+		if c.Kind == "write" && c.Path == rulesV4Path && base != nil {
+			cur, err := s.fsys.ReadFile(rulesV4Path)
+			if err != nil {
+				return i, fmt.Errorf("%s: read %s: %w", c.Summary, rulesV4Path, err)
+			}
+			if string(cur) != *base {
+				return i, fmt.Errorf("%s: %s was changed by someone else while the plan ran; it was not written (the live firewall already has the new rules): refresh and check", c.Summary, rulesV4Path)
+			}
 		}
 		if err := s.applyOne(ctx, c); err != nil {
 			return i, fmt.Errorf("%s: %w", c.Summary, err)

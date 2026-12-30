@@ -280,6 +280,47 @@ func ParseBlock(rulesV4 []byte, chain, inChain string) (map[string]model.Access,
 	return out, nil
 }
 
+// ErrOutsideBlock marks a rules.v4 that holds lazypivpn rules outside the
+// marked block, typically after "netfilter-persistent save" wrote the live
+// chains without the markers. The block is then not the whole truth.
+var ErrOutsideBlock = errors.New("rules.v4 contains lazypivpn rules outside its block (netfilter-persistent save?) — fix by hand")
+
+// CheckOutsideBlock returns an error wrapping ErrOutsideBlock when a line
+// outside the marked block declares chain or inChain (":<chain>"), adds or
+// inserts into them (-A/-I/-N <chain>) or jumps to them (-j/-g <chain>).
+func CheckOutsideBlock(rulesV4 []byte, chain, inChain string) error {
+	lines := strings.Split(string(rulesV4), "\n")
+	start, end, err := blockRange(lines)
+	if err != nil {
+		return err
+	}
+	own := func(c string) bool { return c == chain || c == inChain }
+	for i, l := range lines {
+		if start >= 0 && i >= start && i <= end {
+			continue
+		}
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		toks, err := tokenize(t)
+		if err != nil {
+			toks = strings.Fields(t)
+		}
+		hit := strings.HasPrefix(toks[0], ":") && own(strings.TrimPrefix(toks[0], ":"))
+		for j := 0; j+1 < len(toks) && !hit; j++ {
+			switch toks[j] {
+			case "-A", "-I", "-N", "--append", "--insert", "--new-chain", "-j", "--jump", "-g", "--goto":
+				hit = own(toks[j+1])
+			}
+		}
+		if hit {
+			return fmt.Errorf("%w (line %d)", ErrOutsideBlock, i+1)
+		}
+	}
+	return nil
+}
+
 // ReplaceBlock replaces the existing block or inserts block before the
 // COMMIT that ends the *filter table. Everything else is left untouched.
 func ReplaceBlock(rulesV4 []byte, block string) ([]byte, error) {

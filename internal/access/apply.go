@@ -132,31 +132,46 @@ func HookPlan(h Hooks, chain, inChain, dev string) ([]model.Change, error) {
 	return out, nil
 }
 
+// Persist is the reboot-persistence update of rules.v4, split so plans can
+// run the side-effect-free part first: Backup (copy of the current file) and
+// Test (iptables-restore --test of the new full content) go before any live
+// change; Write goes last.
+type Persist struct {
+	Backup, Test, Write model.Change
+}
+
+// Prep is the part of the update that changes nothing outside the backup
+// dir: the backup and the dry-run validation.
+func (p Persist) Prep() []model.Change { return []model.Change{p.Backup, p.Test} }
+
+// SetContent replaces the new rules.v4 content (validated and written).
+func (p *Persist) SetContent(c string) { p.Test.Content, p.Write.Content = c, c }
+
 // PersistPlan plans the reboot-persistence update of rules.v4: backup of the
-// current file, an iptables-restore --test of the new full content, then the
+// current file, an iptables-restore --test of the new full content, and the
 // write. Nothing is changed by planning. block comes from RenderBlock.
-func PersistPlan(fsys sys.FS, rulesV4Path, block, backupDir string, now time.Time) ([]model.Change, error) {
+func PersistPlan(fsys sys.FS, rulesV4Path, block, backupDir string, now time.Time) (Persist, error) {
 	old, err := fsys.ReadFile(rulesV4Path)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", rulesV4Path, err)
+		return Persist{}, fmt.Errorf("read %s: %w", rulesV4Path, err)
 	}
 	if len(old) == 0 {
-		return nil, errors.New(rulesV4Path + " is empty")
+		return Persist{}, errors.New(rulesV4Path + " is empty")
 	}
 	updated, err := ReplaceBlock(old, block)
 	if err != nil {
-		return nil, err
+		return Persist{}, err
 	}
 	if HasDockerUser(old) && !hasDockerUserJump(block) {
-		return nil, errors.New("rules.v4 declares DOCKER-USER but the block has no DOCKER-USER jump: render it with dockerUser=true")
+		return Persist{}, errors.New("rules.v4 declares DOCKER-USER but the block has no DOCKER-USER jump: render it with dockerUser=true")
 	}
 	backup := path.Join(backupDir, "rules.v4."+now.Format("20060102-150405"))
-	return []model.Change{
-		{Kind: "write", Path: backup, Content: string(old), Perm: fs.FileMode(0o600),
+	return Persist{
+		Backup: model.Change{Kind: "write", Path: backup, Content: string(old), Perm: fs.FileMode(0o600),
 			Summary: "Back up " + rulesV4Path},
-		{Kind: "command", Args: []string{"iptables-restore", "--test"}, Content: string(updated),
+		Test: model.Change{Kind: "command", Args: []string{"iptables-restore", "--test"}, Content: string(updated),
 			Summary: "Validate the new " + rulesV4Path + " (dry run, nothing loaded)"},
-		{Kind: "write", Path: rulesV4Path, Content: string(updated), Perm: fs.FileMode(0o640),
+		Write: model.Change{Kind: "write", Path: rulesV4Path, Content: string(updated), Perm: fs.FileMode(0o640),
 			Summary: "Write lazypivpn block to " + rulesV4Path},
 	}, nil
 }

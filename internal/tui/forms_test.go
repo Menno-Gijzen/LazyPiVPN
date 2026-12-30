@@ -89,7 +89,8 @@ func TestLimitedForm_PrefillsIPAndShowsBlockedNote(t *testing.T) {
 	e := newSvcEnv(t, nil)
 	a := send(e.app, "l")
 	v := a.View()
-	mustContain(t, v, "Add limited profile", "VPN IP", "[10.8.0.3", "Everything else is blocked.", "+ add target", "1080")
+	// .2 (alice) and .6 (guest) have ccd IPs, .3 is held by a live session of revoked bob-laptop
+	mustContain(t, v, "Add limited profile", "VPN IP", "[10.8.0.4", "Everything else is blocked.", "+ add target", "1080")
 }
 
 func TestForm_ServiceRefusalShownInForm(t *testing.T) {

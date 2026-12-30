@@ -40,33 +40,41 @@ func TestPlanAddLimited_Order(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := p.Changes
-	if got := strings.Join(c[0].Args, " "); got != "pivpn add -n guest-2 nopass -d 1080" {
-		t.Fatalf("first change %q", got)
-	}
+	// ruled order (I1): backup, --test, live, hooks, then pivpn/ccd, then the write
 	want := []string{
-		"command:pivpn",
-		"write:/etc/openvpn/ccd/guest-2",
+		"write:/var/backups/lazypivpn/rules.v4.20261230-203000",
+		"command:iptables-restore", // --test
 		"command:iptables-restore", // live
 		// hooks: all present in the fixture, so none
-		"write:/var/backups/lazypivpn/rules.v4.20261230-203000",
-		"command:iptables-restore",
+		"command:pivpn",
+		"write:/etc/openvpn/ccd/guest-2",
 		"write:/etc/iptables/rules.v4",
 	}
 	if got := kinds(p); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("order:\n%s", strings.Join(got, "\n"))
 	}
-	ccd := c[1].Content
-	if !strings.Contains(ccd, "ifconfig-push 10.8.0.3 255.255.255.0\n") || !strings.Contains(ccd, "push-remove redirect-gateway") {
+	if got := strings.Join(c[1].Args, " "); got != "iptables-restore --test" || c[1].Content != c[5].Content {
+		t.Fatalf("second change must --test the exact bytes written: %q", got)
+	}
+	if got := strings.Join(c[2].Args, " "); got != "iptables-restore --noflush" {
+		t.Fatalf("third change %q", got)
+	}
+	if got := strings.Join(c[3].Args, " "); got != "pivpn add -n guest-2 nopass -d 1080" {
+		t.Fatalf("pivpn change %q", got)
+	}
+	ccd := c[4].Content
+	// .2 and .6 have ccd IPs, .3 is held by a live session (revoked bob-laptop)
+	if !strings.Contains(ccd, "ifconfig-push 10.8.0.4 255.255.255.0\n") || !strings.Contains(ccd, "push-remove redirect-gateway") {
 		t.Errorf("ccd:\n%s", ccd)
 	}
 	if n := strings.Count(ccd, `push "route 192.0.2.30 255.255.255.255"`); n != 1 {
 		t.Errorf("route .30 emitted %d times:\n%s", n, ccd)
 	}
 	live := c[2].Content
-	if !strings.Contains(live, "10.8.0.3/32") || !strings.Contains(live, "10.8.0.6/32") {
+	if !strings.Contains(live, "10.8.0.4/32") || !strings.Contains(live, "10.8.0.6/32") {
 		t.Errorf("live restore must hold ALL clients' rules:\n%s", live)
 	}
-	if !strings.Contains(c[5].Content, "# BEGIN lazypivpn") || !strings.Contains(c[5].Content, "10.8.0.3/32") {
+	if !strings.Contains(c[5].Content, "# BEGIN lazypivpn") || !strings.Contains(c[5].Content, "10.8.0.4/32") {
 		t.Error("persisted block missing new client")
 	}
 }
@@ -123,11 +131,14 @@ func TestPlanRevoke_RemovesRulesAndCCD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// ruled exception (I1/I5): revoke, restart (limited: always), ccd delete,
+	// then backup, --test, live, write: limits go only after the session is gone
 	want := []string{
 		"command:pivpn",
+		"command:systemctl",
 		"delete:/etc/openvpn/ccd/guest-tablet",
-		"command:iptables-restore",
 		"write:/var/backups/lazypivpn/rules.v4.20261230-203000",
+		"command:iptables-restore",
 		"command:iptables-restore",
 		"write:/etc/iptables/rules.v4",
 	}
@@ -137,7 +148,10 @@ func TestPlanRevoke_RemovesRulesAndCCD(t *testing.T) {
 	if strings.Join(p.Changes[0].Args, " ") != "pivpn revoke -n guest-tablet -y" {
 		t.Errorf("argv %v", p.Changes[0].Args)
 	}
-	if strings.Contains(p.Changes[2].Content, "10.8.0.6") || strings.Contains(p.Changes[5].Content, "guest-tablet") {
+	if strings.Join(p.Changes[4].Args, " ") != "iptables-restore --test" || strings.Join(p.Changes[5].Args, " ") != "iptables-restore --noflush" {
+		t.Errorf("--test must come before the live load: %v %v", p.Changes[4].Args, p.Changes[5].Args)
+	}
+	if strings.Contains(p.Changes[5].Content, "10.8.0.6") || strings.Contains(p.Changes[6].Content, "guest-tablet") {
 		t.Error("rules for revoked client remain")
 	}
 
@@ -179,11 +193,21 @@ func TestPlanEditAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ccd := p.Changes[0]
-	if ccd.Path != "/etc/openvpn/ccd/guest-tablet" || ccd.Content != "ifconfig-push 10.8.0.6 255.255.255.0\n" {
+	want := []string{
+		"write:/var/backups/lazypivpn/rules.v4.20261230-203000",
+		"command:iptables-restore", // --test
+		"command:iptables-restore", // live
+		"write:/etc/openvpn/ccd/guest-tablet",
+		"write:/etc/iptables/rules.v4",
+	}
+	if got := kinds(p); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("order:\n%s", strings.Join(got, "\n"))
+	}
+	ccd := p.Changes[3]
+	if ccd.Content != "ifconfig-push 10.8.0.6 255.255.255.0\n" {
 		t.Fatalf("ccd %+v", ccd)
 	}
-	if strings.Contains(p.Changes[1].Content, "10.8.0.6") {
+	if strings.Contains(p.Changes[2].Content, "10.8.0.6") {
 		t.Error("rules for client remain")
 	}
 	// full -> limited
@@ -191,11 +215,15 @@ func TestPlanEditAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(p.Changes[0].Content, `push "route 192.0.2.30 255.255.255.255"`) || !strings.Contains(p.Changes[0].Content, "ifconfig-push 10.8.0.2") {
-		t.Errorf("ccd:\n%s", p.Changes[0].Content)
+	if !strings.Contains(p.Changes[3].Content, `push "route 192.0.2.30 255.255.255.255"`) || !strings.Contains(p.Changes[3].Content, "ifconfig-push 10.8.0.2") {
+		t.Errorf("ccd:\n%s", p.Changes[3].Content)
 	}
-	if !strings.Contains(p.Changes[1].Content, "10.8.0.2/32") || !strings.Contains(p.Changes[1].Content, "10.8.0.6/32") {
-		t.Errorf("live rules:\n%s", p.Changes[1].Content)
+	if !strings.Contains(p.Changes[2].Content, "10.8.0.2/32") || !strings.Contains(p.Changes[2].Content, "10.8.0.6/32") {
+		t.Errorf("live rules:\n%s", p.Changes[2].Content)
+	}
+	// alice is connected on her ccd IP: no restart needed
+	if hasCmd(p, "systemctl") {
+		t.Error("restart although the session IP does not change")
 	}
 	if _, err := e.svc.PlanEditAccess("alice-phone", model.Access{}); err == nil {
 		t.Error("full->full accepted")
@@ -228,11 +256,15 @@ func TestPlanTakeover_Order(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(kinds(p), "\n")
-	var iptDel, ccdAt, liveAt, backupAt, hookAt, persistAt = -1, -1, -1, -1, -1, -1
+	var iptDel, ccdAt, liveAt, backupAt, rulesBackupAt, testAt, hookAt, persistAt = -1, -1, -1, -1, -1, -1, -1, -1
 	for i, c := range p.Changes {
 		switch {
 		case c.Kind == "write" && strings.Contains(c.Path, "ccd-alice-phone"):
 			backupAt = i
+		case c.Kind == "write" && strings.Contains(c.Path, "/var/backups/lazypivpn/rules.v4."):
+			rulesBackupAt = i
+		case c.Kind == "command" && strings.Join(c.Args, " ") == "iptables-restore --test":
+			testAt = i
 		case c.Kind == "command" && len(c.Args) > 0 && c.Args[0] == "iptables-restore" && c.Args[1] == "--noflush":
 			liveAt = i
 		case c.Kind == "command" && len(c.Args) > 3 && c.Args[2] == "-I" && hookAt < 0:
@@ -245,8 +277,9 @@ func TestPlanTakeover_Order(t *testing.T) {
 			persistAt = i
 		}
 	}
-	if !(backupAt == 0 && backupAt < liveAt && liveAt < hookAt && hookAt < iptDel && iptDel < ccdAt && ccdAt < persistAt) {
-		t.Fatalf("order wrong (backup %d live %d hook %d del %d ccd %d persist %d):\n%s", backupAt, liveAt, hookAt, iptDel, ccdAt, persistAt, got)
+	if !(backupAt == 0 && rulesBackupAt == 1 && testAt == 2 && liveAt == 3 && liveAt < hookAt && hookAt < iptDel && iptDel < ccdAt && ccdAt < persistAt) {
+		t.Fatalf("order wrong (backup %d rules backup %d test %d live %d hook %d del %d ccd %d persist %d):\n%s",
+			backupAt, rulesBackupAt, testAt, liveAt, hookAt, iptDel, ccdAt, persistAt, got)
 	}
 	if persistAt != len(p.Changes)-1 {
 		t.Error("persist must be last")
@@ -258,7 +291,7 @@ func TestPlanTakeover_Order(t *testing.T) {
 	if strings.Contains(final, "-A FORWARD -s 10.8.0.2/32") || !strings.Contains(final, "# BEGIN lazypivpn") {
 		t.Errorf("persisted rules.v4:\n%s", final)
 	}
-	if test := p.Changes[persistAt-1]; test.Content != final {
+	if test := p.Changes[testAt]; test.Content != final {
 		t.Error("restore --test must validate the exact bytes that are written")
 	}
 }
@@ -278,21 +311,44 @@ func TestPlans_NeedSnapshot(t *testing.T) {
 	}
 }
 
-func TestPlanRevoke_RestartOnlyWithSession(t *testing.T) {
+func hasCmd(p model.Plan, name string) bool {
+	for _, c := range p.Changes {
+		if c.Kind == "command" && len(c.Args) > 0 && c.Args[0] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPlanRevoke_Restart pins ruling I5: a full profile restarts only with a
+// session; a limited profile always restarts (it may have connected after
+// the refresh, and its limits are removed).
+func TestPlanRevoke_Restart(t *testing.T) {
 	e := newEnv(t, nil)
-	s := e.snapshot(t)
-	_ = s
-	p, _ := e.svc.PlanRevoke("alice-phone")
+	e.snapshot(t)
+	p, _ := e.svc.PlanRevoke("alice-phone") // full, connected
 	c := p.Changes[1]
 	if strings.Join(c.Args, " ") != "systemctl restart openvpn@server" || !strings.Contains(c.Summary, "reconnect") {
 		t.Fatalf("restart change %+v", c)
 	}
-	// guest-tablet has no session: no restart
+	// guest-tablet is limited and has no session: restart anyway
 	p, _ = e.svc.PlanRevoke("guest-tablet")
-	for _, c := range p.Changes {
-		if c.Args != nil && c.Args[0] == "systemctl" {
-			t.Fatal("restart without a session")
-		}
+	if !hasCmd(p, "systemctl") {
+		t.Fatal("limited revoke without restart")
+	}
+	// a full profile without a session: no restart
+	e3 := newEnv(t, nil)
+	if err := e3.fsys.WriteFile("/etc/openvpn/easy-rsa/pki/index.txt",
+		[]byte(e3.read(t, "/etc/openvpn/easy-rsa/pki/index.txt")+"V\t290301120000Z\t\t0A1B30\tunknown\t/CN=carol-pad\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e3.snapshot(t)
+	p, err := e3.svc.PlanRevoke("carol-pad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasCmd(p, "systemctl") {
+		t.Fatal("restart for a full profile without a session")
 	}
 	// the restart comes before ccd delete and firewall regeneration
 	e2 := newEnv(t, nil)
@@ -301,12 +357,12 @@ func TestPlanRevoke_RestartOnlyWithSession(t *testing.T) {
 	st = strings.ReplaceAll(st, "bob-laptop", "guest-tablet")
 	e2.fsys.WriteFile("/var/log/openvpn-status.log", []byte(st), 0o644)
 	e2.snapshot(t)
-	p, err := e2.svc.PlanRevoke("guest-tablet")
+	p, err = e2.svc.PlanRevoke("guest-tablet")
 	if err != nil {
 		t.Fatal(err)
 	}
 	k := kinds(p)
-	if k[0] != "command:pivpn" || k[1] != "command:systemctl" || k[2] != "delete:/etc/openvpn/ccd/guest-tablet" || k[3] != "command:iptables-restore" {
+	if k[0] != "command:pivpn" || k[1] != "command:systemctl" || k[2] != "delete:/etc/openvpn/ccd/guest-tablet" || !strings.HasPrefix(k[3], "write:/var/backups/") {
 		t.Fatalf("order: %v", k)
 	}
 }
@@ -365,5 +421,104 @@ func TestPlans_CarryGuards(t *testing.T) {
 	e.fsys.WriteFile("/etc/iptables/rules.v4", []byte(e.read(t, "/etc/iptables/rules.v4")+"# x\n"), 0o640)
 	if _, err := e.svc.PlanAddLimited("guest-3", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil {
 		t.Error("plan built from stale snapshot")
+	}
+}
+
+// TestPlans_RefuseWhenOwnRulesOutsideBlock pins ruling I2: after a
+// "netfilter-persistent save" the chains sit in rules.v4 as plain lines, so
+// the block alone no longer tells which clients are limited.
+func TestPlans_RefuseWhenOwnRulesOutsideBlock(t *testing.T) {
+	e := newEnv(t, nil)
+	saved := "-A FORWARD -i tun0 -j LAZYPIVPN\n" +
+		"-A LAZYPIVPN -s 10.8.0.6/32 -m comment --comment lazypivpn:guest-tablet -j DROP\n"
+	rules := strings.Replace(e.read(t, "/etc/iptables/rules.v4"), "-A DOCKER-USER -j RETURN\n", "-A DOCKER-USER -j RETURN\n"+saved, 1)
+	e.fsys.WriteFile("/etc/iptables/rules.v4", []byte(rules), 0o640)
+	s := e.snapshot(t)
+	if !strings.Contains(strings.Join(s.Warnings, "\n"), "outside its block") {
+		t.Fatalf("no warning: %v", s.Warnings)
+	}
+	const want = "rules.v4 contains lazypivpn rules outside its block (netfilter-persistent save?) — fix by hand"
+	check := func(what string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	_, err := e.svc.PlanAddLimited("g2", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")})
+	check("AddLimited", err)
+	_, err = e.svc.PlanEditAccess("guest-tablet", model.Access{})
+	check("EditAccess", err)
+	_, err = e.svc.PlanRevoke("guest-tablet")
+	check("Revoke limited", err)
+	e.svc.last.hooks.Forward = false
+	_, err = e.svc.PlanRepairHooks()
+	check("RepairHooks", err)
+	// plans that never touch the firewall still work
+	if _, err := e.svc.PlanAdd("plain", 30); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestPlanEditAccess_RestartWhenSessionIPChanges pins ruling I4: a connected
+// profile whose VPN IP changes is reconnected (OpenVPN restart, last).
+func TestPlanEditAccess_RestartWhenSessionIPChanges(t *testing.T) {
+	lim := model.Access{Limited: true, Targets: []model.Target{tgt("192.0.2.30", "tcp", 80)}}
+	for _, tc := range []struct {
+		name, ccd, wantIP string
+	}{
+		{"no ccd file", "", "10.8.0.4"}, // .2 (session) .3 (session) .6 (ccd) are taken
+		{"ccd with another IP", "ifconfig-push 10.8.0.9 255.255.255.0\n", "10.8.0.9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			if tc.ccd == "" {
+				if err := e.fsys.Remove("/etc/openvpn/ccd/alice-phone"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				e.fsys.WriteFile("/etc/openvpn/ccd/alice-phone", []byte(tc.ccd), 0o644)
+			}
+			e.snapshot(t) // alice is connected on 10.8.0.2 (status file)
+			p, err := e.svc.PlanEditAccess("alice-phone", lim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := kinds(p)
+			want := []string{
+				"write:/var/backups/lazypivpn/rules.v4.20261230-203000",
+				"command:iptables-restore", "command:iptables-restore",
+				"write:/etc/openvpn/ccd/alice-phone",
+				"write:/etc/iptables/rules.v4",
+				"command:systemctl",
+			}
+			if strings.Join(k, "|") != strings.Join(want, "|") {
+				t.Fatalf("order:\n%s", strings.Join(k, "\n"))
+			}
+			if !strings.Contains(p.Changes[3].Content, "ifconfig-push "+tc.wantIP+" ") {
+				t.Errorf("ccd:\n%s", p.Changes[3].Content)
+			}
+			last := p.Changes[len(p.Changes)-1]
+			if strings.Join(last.Args, " ") != "systemctl restart openvpn@server" || !strings.Contains(last.Summary, "all clients reconnect briefly") {
+				t.Errorf("restart %+v", last)
+			}
+		})
+	}
+}
+
+func TestUsedIPs_IncludeSessionsAndServer(t *testing.T) {
+	e := newEnv(t, nil)
+	s := e.snapshot(t)
+	got := map[string]bool{}
+	for _, a := range s.UsedIPs {
+		got[a.String()] = true
+	}
+	// .1 server, .2 alice (ccd + session), .3 revoked bob's live session, .6 guest (ccd)
+	for _, w := range []string{"10.8.0.1", "10.8.0.2", "10.8.0.3", "10.8.0.6"} {
+		if !got[w] {
+			t.Errorf("%s missing from %v", w, s.UsedIPs)
+		}
+	}
+	if _, err := e.svc.PlanAddLimited("n1", 30, netip.MustParseAddr("10.8.0.3"), []model.Target{tgt("192.0.2.30", "")}); err == nil {
+		t.Error("IP of a live session accepted")
 	}
 }

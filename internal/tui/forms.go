@@ -65,6 +65,7 @@ type form struct {
 
 	profiles []model.Profile
 	network  netip.Prefix
+	used     []netip.Addr // VPN IPs a new fixed IP must not take (core.Snapshot.UsedIPs)
 }
 
 // slot is one focusable element of the form.
@@ -97,7 +98,7 @@ func (f *form) slots() []slot {
 
 func (a *app) formBase(kind formKind) *form {
 	return &form{kind: kind, name: field{label: "Name"}, days: field{label: "Days", val: strconv.Itoa(defaultDays)},
-		vpnIP: field{label: "VPN IP"}, profiles: a.snap.Profiles, network: a.snap.Server.Network}
+		vpnIP: field{label: "VPN IP"}, profiles: a.snap.Profiles, network: a.snap.Server.Network, used: a.snap.UsedIPs}
 }
 
 func (a *app) openAddForm(limited bool) {
@@ -112,13 +113,7 @@ func (a *app) openAddForm(limited bool) {
 	f := a.formBase(formAddLimited)
 	f.limited = true
 	f.targets = []targetRow{newTargetRow()}
-	var used []netip.Addr
-	for _, p := range f.profiles {
-		if p.VPNIP.IsValid() {
-			used = append(used, p.VPNIP)
-		}
-	}
-	if ip, err := access.AllocIP(f.network, used, netip.Addr{}); err != nil {
+	if ip, err := access.AllocIP(f.network, f.used, netip.Addr{}); err != nil {
 		f.vpnIP.err = err.Error()
 	} else {
 		f.vpnIP.val = ip.String()
@@ -271,12 +266,6 @@ func (f *form) validate(pl planner) func() (model.Plan, error) {
 	}
 	var vip netip.Addr
 	if f.kind == formAddLimited {
-		var used []netip.Addr
-		for _, p := range f.profiles {
-			if p.VPNIP.IsValid() {
-				used = append(used, p.VPNIP)
-			}
-		}
 		var want netip.Addr
 		if s := strings.TrimSpace(f.vpnIP.val); s != "" {
 			a, err := netip.ParseAddr(s)
@@ -285,7 +274,7 @@ func (f *form) validate(pl planner) func() (model.Plan, error) {
 			}
 			want = a
 		}
-		a, err := access.AllocIP(f.network, used, want)
+		a, err := access.AllocIP(f.network, f.used, want)
 		if err != nil {
 			bad(&f.vpnIP, err.Error())
 		}

@@ -32,7 +32,7 @@ func TestApply_Success(t *testing.T) {
 	if err != nil || done != len(p.Changes) {
 		t.Fatalf("done=%d err=%v", done, err)
 	}
-	if !strings.Contains(e.read(t, "/etc/openvpn/ccd/guest-2"), "ifconfig-push 10.8.0.3") {
+	if !strings.Contains(e.read(t, "/etc/openvpn/ccd/guest-2"), "ifconfig-push 10.8.0.4") { // .3 is held by a live session
 		t.Error("ccd not written")
 	}
 	rules := e.read(t, "/etc/iptables/rules.v4")
@@ -82,6 +82,52 @@ func TestApply_StopsAtFirstError(t *testing.T) {
 	}
 	if strings.Contains(log, "Validate") {
 		t.Error("failed change was logged")
+	}
+	// I1: a rejected rules.v4 stops the plan before any live change
+	if idx != 1 {
+		t.Errorf("--test is change %d, want 1 (right after the backup)", idx)
+	}
+	for _, c := range e.fake.Calls {
+		if c[0] == "pivpn" || (c[0] == "iptables-restore" && c[1] == "--noflush") || (c[0] == "iptables" && c[2] == "-I") {
+			t.Errorf("live change %v ran after a failed --test", c)
+		}
+	}
+	if _, err := e.fsys.Stat("/etc/openvpn/ccd/guest-2"); err == nil {
+		t.Error("ccd written after a failed --test")
+	}
+}
+
+// hookRunner runs before() ahead of the wrapped call (to change files mid-plan).
+type hookRunner struct {
+	*sys.FakeRunner
+	before func(name string)
+}
+
+func (h hookRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	h.before(name)
+	return h.FakeRunner.Run(ctx, name, args...)
+}
+
+func (h hookRunner) RunStdin(ctx context.Context, stdin, name string, args ...string) ([]byte, error) {
+	h.before(name)
+	return h.FakeRunner.RunStdin(ctx, stdin, name, args...)
+}
+
+func TestApply_RulesV4ChangedMidPlanIsNotOverwritten(t *testing.T) {
+	e := newEnv(t, nil)
+	p := addLimited(t, e)
+	edited := e.read(t, "/etc/iptables/rules.v4") + "# edited while the plan ran\n"
+	e.svc.r = hookRunner{e.fake, func(name string) {
+		if name == "pivpn" {
+			e.fsys.WriteFile("/etc/iptables/rules.v4", []byte(edited), 0o640)
+		}
+	}}
+	done, err := e.svc.Apply(context.Background(), p)
+	if err == nil || !strings.Contains(err.Error(), "not written") || done != len(p.Changes)-1 {
+		t.Fatalf("done=%d/%d err=%v", done, len(p.Changes), err)
+	}
+	if e.read(t, "/etc/iptables/rules.v4") != edited {
+		t.Error("concurrent edit overwritten")
 	}
 }
 

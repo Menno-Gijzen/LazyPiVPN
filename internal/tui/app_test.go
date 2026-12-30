@@ -39,6 +39,7 @@ func fixtureSnap() core.Snapshot {
 		},
 		OldestLog: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
 		Hooks:     access.Hooks{Forward: true, DockerUser: true, DockerUserExists: true, Input: true},
+		UsedIPs:   []netip.Addr{netip.MustParseAddr("10.8.0.2"), netip.MustParseAddr("10.8.0.4"), netip.MustParseAddr("10.8.0.1")},
 	}
 }
 
