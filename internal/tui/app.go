@@ -49,6 +49,8 @@ type app struct {
 	dlg        *dialog
 	env        ClientEnv // scp command / QR (see qr.go)
 	qr         *qrView
+	sett       *SettingsEnv // nil = no settings screen
+	set        *settings    // open settings screen
 	applying   bool
 	applyTitle string
 	spin       int
@@ -114,6 +116,8 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case applyDoneMsg:
 		a.applyDone(m)
+	case settingsDoneMsg:
+		a.settingsDone(m)
 	case spinMsg:
 		if a.applying {
 			a.spin++
@@ -162,6 +166,16 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if a.dlg != nil {
 		return a.dialogKey(m)
 	}
+	if a.set != nil {
+		submit, cancel := a.set.key(m)
+		switch {
+		case cancel:
+			a.set = nil
+		case submit:
+			a.submitSettings()
+		}
+		return a, nil
+	}
 	if a.form != nil {
 		submit, cancel := a.form.key(m)
 		switch {
@@ -196,6 +210,8 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		return a, a.startFetch(true)
+	case "s":
+		a.openSettings()
 	case "F":
 		if a.hooksMissing() && a.pl != nil {
 			a.planThenPreview(a.pl.PlanRepairHooks)
@@ -376,6 +392,10 @@ func (a *app) View() string {
 	}
 	if a.dlg != nil {
 		return a.dialogView()
+	}
+	if a.set != nil {
+		body, focus := a.set.view(a.sett.Path)
+		return a.modal("Settings", body, focus, "enter review · tab/↓ next · shift+tab/↑ back · ctrl+u clear · esc discard")
 	}
 	if a.form != nil {
 		body, focus := a.form.view()

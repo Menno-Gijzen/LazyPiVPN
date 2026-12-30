@@ -57,8 +57,9 @@ type dialog struct {
 	cands   []access.Candidate
 	cur     int
 	failed  bool
-	reopen  func() // dlgStale: Enter re-enters the flow with a fresh plan
-	stale   bool   // preview came from a stale refusal (intro starts with the notice)
+	reopen  func()         // dlgStale: Enter re-enters the flow with a fresh plan
+	stale   bool           // preview came from a stale refusal (intro starts with the notice)
+	save    func() tea.Msg // settings preview: Enter runs this instead of applying a plan
 }
 
 type applyDoneMsg struct {
@@ -159,6 +160,9 @@ func (a *app) dialogKey(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case dlgPreview:
 		switch k {
 		case "enter":
+			if d.save != nil {
+				return a, a.startSave(d)
+			}
 			return a, a.startApply(d)
 		case "esc", "n", "q":
 			a.dlg = nil
@@ -238,6 +242,17 @@ func (a *app) startApply(d *dialog) tea.Cmd {
 		return applyDoneMsg{plan: plan, rebuild: rebuild, reopen: reopen, done: done, err: err, snap: s, snapErr: serr}
 	}
 	return tea.Batch(run, spin())
+}
+
+// startSave runs a settings save off the UI goroutine.
+func (a *app) startSave(d *dialog) tea.Cmd {
+	if a.applying {
+		return nil
+	}
+	a.applying, a.applyTitle, a.spin = true, "settings", 0
+	a.dlg = nil
+	a.gen++
+	return tea.Batch(d.save, spin())
 }
 
 func (a *app) applyDone(m applyDoneMsg) {
@@ -454,7 +469,11 @@ func (a *app) dialogView() string {
 		return a.modal(d.title, d.body, 0, "Enter review the new plan · any other key cancels")
 	case dlgPreview:
 		body := append(append([]string{}, d.intro...), changeLines(d.plan)...)
-		return a.modalScroll(d.title, body, 0, "enter apply · esc cancel · j/k pgup/pgdn scroll", &d.scroll)
+		verb := "apply"
+		if d.save != nil {
+			verb = "save"
+		}
+		return a.modalScroll(d.title, body, 0, "enter "+verb+" · esc cancel · j/k pgup/pgdn scroll", &d.scroll)
 	}
 	// takeover
 	body := []string{styWarn.Render(takeoverNote), ""}

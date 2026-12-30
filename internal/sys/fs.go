@@ -17,6 +17,9 @@ func (f FS) Remove(p string) error                   { return os.Remove(f.path(p
 func (f FS) Stat(p string) (fs.FileInfo, error)      { return os.Stat(f.path(p)) }
 func (f FS) ReadDir(p string) ([]fs.DirEntry, error) { return os.ReadDir(f.path(p)) }
 
+// MkdirAll creates p (and parents) with perm; existing directories are kept as they are.
+func (f FS) MkdirAll(p string, perm fs.FileMode) error { return os.MkdirAll(f.path(p), perm) }
+
 // WriteFile writes atomically (temp file + rename), creating parent dirs.
 func (f FS) WriteFile(p string, b []byte, perm fs.FileMode) error {
 	full := f.path(p)
@@ -36,6 +39,11 @@ func (f FS) WriteFile(p string, b []byte, perm fs.FileMode) error {
 		return err
 	}
 	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		cleanup()
 		return err

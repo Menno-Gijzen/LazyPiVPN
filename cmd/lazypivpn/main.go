@@ -32,7 +32,7 @@ func run() error {
 	if *fixture == "" && os.Geteuid() != 0 {
 		return fmt.Errorf(`lazypivpn needs root: run "sudo lazypivpn"`)
 	}
-	cfg, err := config.Load(*envFile)
+	cfg, info, err := config.LoadInfo(*envFile)
 	if err != nil {
 		return err
 	}
@@ -54,14 +54,45 @@ func run() error {
 		fsys, runner = sys.FS{Root: tmp}, &sys.FixtureRunner{Dir: tmp}
 	}
 
-	b, err := detect.Detect(cfg, fsys)
+	// build makes the service and client environment for a configuration; the
+	// settings screen calls it again after the env file changed.
+	build := func(cfg config.Config) (*core.Service, tui.ClientEnv, error) {
+		b, err := detect.Detect(cfg, fsys)
+		if err != nil {
+			return nil, tui.ClientEnv{}, err
+		}
+		return core.New(cfg, b, fsys, runner, time.Now), tui.ClientEnv{
+			SSHTarget: cfg.SSHTarget, InstallUser: b.Paths().InstallUser,
+			LANIP: tui.LocalLANIP, ReadFile: fsys.ReadFile,
+		}, nil
+	}
+	svc, env, err := build(cfg)
 	if err != nil {
 		return err
 	}
-	svc := core.New(cfg, b, fsys, runner, time.Now)
-	_, err = tea.NewProgram(tui.New(svc, tui.WithClientEnv(tui.ClientEnv{
-		SSHTarget: cfg.SSHTarget, InstallUser: b.Paths().InstallUser,
-		LANIP: tui.LocalLANIP, ReadFile: fsys.ReadFile,
+
+	// The settings screen writes the env file that was loaded, else a new one.
+	envPath := info.File
+	if envPath == "" {
+		envPath = config.DefaultEnvPath()
+	}
+	if envPath, err = filepath.Abs(envPath); err != nil {
+		return err
+	}
+	if *fixture != "" {
+		// demo: edits go to a file inside the temp copy, seeded from the loaded one
+		real := envPath
+		envPath = "/lazypivpn.env"
+		if info.File != "" {
+			if data, err := os.ReadFile(real); err == nil {
+				if err := fsys.WriteFile(envPath, data, 0o600); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	_, err = tea.NewProgram(tui.New(svc, tui.WithClientEnv(env), tui.WithSettings(tui.SettingsEnv{
+		FS: fsys, Cfg: cfg, Info: info, Path: envPath, Reload: build,
 	})), tea.WithAltScreen()).Run()
 	return err
 }

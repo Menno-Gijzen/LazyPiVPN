@@ -12,7 +12,7 @@ var helpHints = []hint{
 	{"a", "add"}, {"l", "add limited"}, {"e", "access"}, {"d", "revoke"},
 	{"c", "copy scp"}, {"q", "qr"}, {"x", "remove .ovpn"},
 	{"F", "repair hooks"}, {"T", "take over rules"},
-	{"r", "refresh"}, {"?", "help"}, {"Q", "quit"},
+	{"s", "settings"}, {"r", "refresh"}, {"?", "help"}, {"Q", "quit"},
 }
 
 // hints returns the keys valid for the focused panel and its selection.
@@ -32,7 +32,7 @@ func (a *app) hints() []hint {
 			h = append(h, hint{"x", "remove .ovpn"})
 		}
 	}
-	return append(h, hint{"r", "refresh"}, hint{"?", "help"}, hint{"Q", "quit"})
+	return append(h, hint{"s", "settings"}, hint{"r", "refresh"}, hint{"?", "help"}, hint{"Q", "quit"})
 }
 
 func (a *app) hintFor(key string) (hint, bool) {

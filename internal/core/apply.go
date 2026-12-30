@@ -122,6 +122,16 @@ func oneLine(s string) string {
 // change log (config LAZYPIVPN_CHANGE_LOG).
 func (s *Service) logChange(title string, c model.Change) error {
 	line := fmt.Sprintf("%s %s | %s\n", s.now().UTC().Format("2006-01-02T15:04:05Z07:00"), oneLine(title), oneLine(c.Summary))
+	return s.appendLog(line)
+}
+
+// LogNote appends a free-form line ("<time> note | <msg>") to the change log,
+// for changes that are not plans (e.g. edits of lazypivpn's own settings).
+func (s *Service) LogNote(msg string) error {
+	return s.appendLog(fmt.Sprintf("%s note | %s\n", s.now().UTC().Format("2006-01-02T15:04:05Z07:00"), oneLine(msg)))
+}
+
+func (s *Service) appendLog(line string) error {
 	old, err := s.fsys.ReadFile(s.cfg.ChangeLog)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

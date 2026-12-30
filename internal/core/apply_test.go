@@ -219,3 +219,17 @@ func TestApply_PrunesBackups(t *testing.T) {
 		t.Error("newest backup pruned")
 	}
 }
+
+func TestLogNote_AppendsLine(t *testing.T) {
+	e := newEnv(t, nil)
+	if err := e.svc.LogNote("settings: LAZYPIVPN_UNIT a → b\nsecond"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.LogNote("again"); err != nil {
+		t.Fatal(err)
+	}
+	want := "2026-12-30T20:30:00Z note | settings: LAZYPIVPN_UNIT a → b second\n2026-12-30T20:30:00Z note | again\n"
+	if got := e.read(t, "/var/log/lazypivpn.log"); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}

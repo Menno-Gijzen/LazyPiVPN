@@ -61,7 +61,14 @@ func checkTrusted(path string) error {
 // Load reads envFile (an error if it is set but unreadable), or, when empty,
 // /etc/lazypivpn/.env then ./.env if present. Real environment variables win.
 func Load(envFile string) (Config, error) {
+	c, _, err := LoadInfo(envFile)
+	return c, err
+}
+
+// LoadInfo is Load plus where the values came from.
+func LoadInfo(envFile string) (Config, Info, error) {
 	vals := map[string]string{}
+	info := Info{}
 	root := geteuid() == 0
 	merge := func(path string, must bool) error {
 		if _, err := os.Stat(path); err != nil && !must && os.IsNotExist(err) {
@@ -79,11 +86,12 @@ func Load(envFile string) (Config, error) {
 		for k, v := range m {
 			vals[k] = v
 		}
+		info.File = path
 		return nil
 	}
 	if envFile != "" {
 		if err := merge(envFile, true); err != nil {
-			return Config{}, err
+			return Config{}, Info{}, err
 		}
 	} else {
 		files := []string{systemEnvFile, localEnvFile}
@@ -92,7 +100,7 @@ func Load(envFile string) (Config, error) {
 		}
 		for _, p := range files {
 			if err := merge(p, false); err != nil {
-				return Config{}, err
+				return Config{}, Info{}, err
 			}
 		}
 	}
@@ -119,36 +127,21 @@ func Load(envFile string) (Config, error) {
 		OvpnDir:    get("LAZYPIVPN_OVPN_DIR", ""),
 		Unit:       get("LAZYPIVPN_UNIT", "openvpn@server"),
 	}
-	return c, c.validate()
+	info.FileVals = vals
+	return c, info, c.validate()
 }
 
 func (c *Config) validate() error {
-	paths := []struct {
-		name string
-		p    *string
-	}{
-		{"LAZYPIVPN_SETUPVARS", &c.SetupVars}, {"LAZYPIVPN_SERVER_CONF", &c.ServerConf},
-		{"LAZYPIVPN_CCD_DIR", &c.CCDDir}, {"LAZYPIVPN_PKI_DIR", &c.PKIDir},
-		{"LAZYPIVPN_STATUS_FILE", &c.StatusFile}, {"LAZYPIVPN_OVPN_DIR", &c.OvpnDir},
-		{"LAZYPIVPN_BACKUP_DIR", &c.BackupDir}, {"LAZYPIVPN_CHANGE_LOG", &c.ChangeLog},
-	}
-	for _, f := range paths {
-		if *f.p == "" {
-			continue
+	paths := []*string{&c.SetupVars, &c.ServerConf, &c.CCDDir, &c.PKIDir, &c.StatusFile, &c.OvpnDir, &c.BackupDir, &c.ChangeLog}
+	for _, k := range Keys {
+		if err := ValidateValue(k.Name, c.Value(k.Name)); err != nil {
+			return err
 		}
-		if !filepath.IsAbs(*f.p) {
-			return fmt.Errorf("%s must be an absolute path, got %q", f.name, *f.p)
+	}
+	for _, p := range paths {
+		if *p != "" {
+			*p = filepath.Clean(*p)
 		}
-		*f.p = filepath.Clean(*f.p)
-	}
-	if !unitRe.MatchString(c.Unit) {
-		return fmt.Errorf("LAZYPIVPN_UNIT %q is invalid", c.Unit)
-	}
-	if c.SSHTarget != "" && !sshRe.MatchString(c.SSHTarget) {
-		return fmt.Errorf("LAZYPIVPN_SSH_TARGET %q must look like user@host", c.SSHTarget)
-	}
-	if !chainRe.MatchString(c.Chain) {
-		return fmt.Errorf("LAZYPIVPN_CHAIN %q must match [A-Za-z0-9_-]{1,24}", c.Chain)
 	}
 	return nil
 }
