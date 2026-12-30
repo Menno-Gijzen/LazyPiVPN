@@ -77,9 +77,17 @@ func scanRules(rulesV4 []byte, visit func(s scanned)) {
 
 // Detect finds hand-written rules for the given clients (name -> VPN IP) in
 // the raw, mangle and filter tables (chains PREROUTING, FORWARD, INPUT),
-// outside the lazypivpn block and the tool's own chains. Candidates are
-// sorted by name.
-func Detect(rulesV4 []byte, chain string, clients map[string]netip.Addr) []Candidate {
+// outside the lazypivpn block and the tool's own chains. dev is the VPN
+// device (server.conf "dev"): "-i" is only convertible when it equals dev.
+// Candidates are sorted by name.
+//
+// A client converts only when its ACCEPT-to-target lines and exactly one
+// blanket DROP/REJECT sit in the same (table, chain), every ACCEPT before the
+// DROP (a conntrack ESTABLISHED,RELATED ACCEPT in that chain is ignored but
+// still removed). Otherwise all of its lines are Unconvertible, so a
+// conversion can never widen what the client may reach. Lines saved with
+// counters ("[p:b] -A ...", iptables-save -c) are not scanned.
+func Detect(rulesV4 []byte, chain, dev string, clients map[string]netip.Addr) []Candidate {
 	names := make([]string, 0, len(clients))
 	for n := range clients {
 		names = append(names, n)
@@ -91,12 +99,16 @@ func Detect(rulesV4 []byte, chain string, clients map[string]netip.Addr) []Candi
 			byIP[clients[n]] = n
 		}
 	}
+	type item struct {
+		rl    RuleLine
+		chain string
+		kind  ruleKind
+		tg    model.Target
+	}
 	type acc struct {
-		c         Candidate
-		lines     []RuleLine
-		ignored   []RuleLine // conntrack lines: removed with the rest
-		hasPolicy bool       // a target or terminal line was seen
-		terminal  bool
+		items []item
+		bad   []RuleLine // lines that did not classify
+		vpnIP netip.Addr
 	}
 	accs := map[string]*acc{}
 	scanRules(rulesV4, func(s scanned) {
@@ -109,7 +121,7 @@ func Detect(rulesV4 []byte, chain string, clients map[string]netip.Addr) []Candi
 			return
 		}
 		ch := toks[1]
-		if !takeoverChains[ch] || ch == chain || ch == chain+"-IN" {
+		if !takeoverChains[ch] {
 			return
 		}
 		var ip netip.Addr
@@ -125,64 +137,89 @@ func Detect(rulesV4 []byte, chain string, clients map[string]netip.Addr) []Candi
 		}
 		a := accs[name]
 		if a == nil {
-			a = &acc{c: Candidate{Name: name, VPNIP: ip}}
+			a = &acc{vpnIP: ip}
 			accs[name] = a
 		}
 		rl := RuleLine{Table: s.table, Line: s.line}
-		kind, tg, err := classify(toks, ip)
+		kind, tg, err := classify(toks, ip, dev)
+		if err == nil && kind == kindTerminal && !blanketChain(s.table, ch) {
+			err = errors.New("blanket drop outside PREROUTING/FORWARD")
+		}
 		if broken {
 			err = errors.New("unparsable line")
 		}
-		switch {
-		case err != nil:
-			a.c.Unconvertible = append(a.c.Unconvertible, rl)
-			a.hasPolicy = true
-		case kind == kindConntrack:
-			a.ignored = append(a.ignored, rl)
-			a.lines = append(a.lines, rl)
-		case kind == kindTerminal:
-			a.terminal, a.hasPolicy = true, true
-			a.lines = append(a.lines, rl)
-		default:
-			a.c.Access.Targets = append(a.c.Access.Targets, tg)
-			a.hasPolicy = true
-			a.lines = append(a.lines, rl)
+		if err != nil {
+			a.bad = append(a.bad, rl)
+			return
 		}
+		a.items = append(a.items, item{rl, ch, kind, tg})
 	})
 	var out []Candidate
 	for _, n := range names {
 		a := accs[n]
-		if a == nil || !a.hasPolicy {
+		if a == nil {
+			continue
+		}
+		c := Candidate{Name: n, VPNIP: a.vpnIP}
+		var targets []model.Target
+		terminals, policy := 0, 0
+		for _, it := range a.items {
+			switch it.kind {
+			case kindTerminal:
+				terminals++
+				policy++
+			case kindTarget:
+				policy++
+			}
+		}
+		if policy == 0 && len(a.bad) == 0 {
 			continue // only conntrack lines: nothing to take over
 		}
-		c := a.c
-		c.Access.Limited = a.terminal
-		sortTargets(c.Access.Targets)
-		if len(c.Access.Targets) > 0 && !a.terminal {
-			// Allow rules without a drop do not limit anything; converting
-			// them would change the client's reach. Leave them alone.
-			for _, l := range a.lines {
-				if !isIn(a.ignored, l) {
-					c.Unconvertible = append(c.Unconvertible, l)
+		ordered := terminals == 1
+		var key string
+		termAt := -1
+		for i, it := range a.items {
+			k := it.rl.Table + "/" + it.chain
+			if key == "" {
+				key = k
+			} else if key != k {
+				ordered = false
+			}
+			if it.kind == kindTerminal {
+				termAt = i
+			}
+		}
+		for i, it := range a.items {
+			if it.kind == kindTarget {
+				targets = append(targets, it.tg)
+				if i > termAt {
+					ordered = false
 				}
 			}
-			c.Access = model.Access{}
 		}
-		if len(c.Unconvertible) == 0 {
-			c.Lines = a.lines
+		switch {
+		case len(a.bad) > 0:
+			c.Unconvertible = a.bad
+		case !ordered:
+			for _, it := range a.items {
+				c.Unconvertible = append(c.Unconvertible, it.rl)
+			}
+		default:
+			c.Access = model.Access{Limited: true, Targets: targets}
+			sortTargets(c.Access.Targets)
+			for _, it := range a.items {
+				c.Lines = append(c.Lines, it.rl)
+			}
 		}
 		out = append(out, c)
 	}
 	return out
 }
 
-func isIn(ls []RuleLine, l RuleLine) bool {
-	for _, x := range ls {
-		if x == l {
-			return true
-		}
-	}
-	return false
+// blanketChain: where a per-client blanket DROP/REJECT is a per-client limit.
+func blanketChain(table, chain string) bool {
+	return (chain == "PREROUTING" && (table == "raw" || table == "mangle")) ||
+		(chain == "FORWARD" && table == "filter")
 }
 
 // parseHostAddr accepts "a.b.c.d" or "a.b.c.d/32".
@@ -209,7 +246,7 @@ const (
 
 // classify decides whether the tokenized line (for the client at ip) is one
 // of the convertible shapes.
-func classify(toks []string, ip netip.Addr) (ruleKind, model.Target, error) {
+func classify(toks []string, ip netip.Addr, dev string) (ruleKind, model.Target, error) {
 	var (
 		dst         netip.Addr
 		proto, jump string
@@ -247,7 +284,7 @@ func classify(toks []string, ip netip.Addr) (ruleKind, model.Target, error) {
 				return bad("destination %q is not a single host", v)
 			}
 		case "-i":
-			if v, ok := next(); !ok || !validIdent(v) {
+			if v, ok := next(); !ok || v != dev || !validIdent(v) {
 				return bad("unsupported -i")
 			}
 		case "-p":
@@ -353,7 +390,7 @@ func classify(toks []string, ip netip.Addr) (ruleKind, model.Target, error) {
 		}
 		return kindTarget, t, nil
 	case "DROP", "REJECT":
-		if ctOK || proto != "" {
+		if ctOK || proto != "" || dst.IsValid() {
 			return bad("narrow %s rule", jump)
 		}
 		return kindTerminal, model.Target{}, nil
@@ -394,75 +431,80 @@ func checkTakeoverLine(rl RuleLine) (table, chain string, spec []string, err err
 	return rl.Table, toks[1], spec, nil
 }
 
-// TakeoverPlan plans the conversion of a candidate's hand-written rules:
+// Takeover is the plan for converting one candidate, in separately usable
+// parts so the caller controls the order.
+type Takeover struct {
+	Backup     *model.Change  // ccd backup (0600); nil when there is no ccd file
+	Removals   []model.Change // `iptables -w -t <table> -D <chain> <spec>`, TolerateExit1
+	CCD        model.Change   // ccd re-rendered as split tunnel, Routes = target IPs
+	NewRulesV4 []byte         // oldRulesV4 minus exactly the candidate's lines
+}
+
+// TakeoverPlan plans the conversion of a candidate's hand-written rules.
+// NewRulesV4 is oldRulesV4 with exactly the candidate's lines removed; each
+// must occur exactly once in its table section. Nothing is changed.
 //
-//  1. a backup of the client's ccd file (skipped when there is none),
-//  2. `iptables -w -t <table> -D <chain> <spec>` per line (TolerateExit1: a
-//     rule that is already gone is fine),
-//  3. the ccd file re-rendered as split tunnel with Routes = target IPs
-//     (unmanaged lines kept).
-//
-// newRulesV4 is oldRulesV4 with exactly the candidate's lines removed; each
-// must occur exactly once in its table section. The caller (core.PlanTakeover)
-// appends the live, hook and persist changes built from newRulesV4.
-func TakeoverPlan(c Candidate, fsys sys.FS, ccdDir, backupDir string, oldRulesV4 []byte, now time.Time) ([]model.Change, []byte, error) {
+// core.PlanTakeover composes the apply order: Backup, LivePlan, HookPlan
+// (the new limits are live first), Removals, CCD, PersistPlan(NewRulesV4 with
+// the regenerated block). Without a ccd file the client is pinned to c.VPNIP
+// with mask 255.255.255.0: the caller must pass an IP that is fixed (ccd or
+// ipalloc), not a dynamic-pool address.
+func TakeoverPlan(c Candidate, fsys sys.FS, ccdDir, backupDir string, oldRulesV4 []byte, now time.Time) (Takeover, error) {
+	var t Takeover
 	if !validName(c.Name) || c.Name == "." || c.Name == ".." {
-		return nil, nil, fmt.Errorf("invalid client name %q", c.Name)
+		return t, fmt.Errorf("invalid client name %q", c.Name)
 	}
 	if len(c.Unconvertible) > 0 {
-		return nil, nil, errors.New("client has rules that cannot be converted; nothing to take over")
+		return t, errors.New("client has rules that cannot be converted; nothing to take over")
 	}
 	if len(c.Lines) == 0 {
-		return nil, nil, errors.New("no rules to take over")
+		return t, errors.New("no rules to take over")
 	}
-	for _, t := range c.Access.Targets {
-		if err := ValidateTarget(t); err != nil {
-			return nil, nil, fmt.Errorf("target %s: %w", t.IP, err)
+	for _, tg := range c.Access.Targets {
+		if err := ValidateTarget(tg); err != nil {
+			return t, fmt.Errorf("target %s: %w", tg.IP, err)
 		}
 	}
-	var cmds []model.Change
 	for _, rl := range c.Lines {
 		table, chain, spec, err := checkTakeoverLine(rl)
 		if err != nil {
-			return nil, nil, err
+			return t, err
 		}
 		args := append([]string{"iptables", "-w", "-t", table, "-D", chain}, spec...)
-		cmds = append(cmds, model.Change{
+		t.Removals = append(t.Removals, model.Change{
 			Kind: "command", Args: args, TolerateExit1: true,
 			Summary: fmt.Sprintf("Remove hand-written rule from %s/%s: %s", table, chain, strings.Join(spec, " ")),
 		})
 	}
-	newRules, err := removeLines(oldRulesV4, c.Lines)
-	if err != nil {
-		return nil, nil, err
+	var err error
+	if t.NewRulesV4, err = removeLines(oldRulesV4, c.Lines); err != nil {
+		return Takeover{}, err
 	}
 
 	ccdPath := path.Join(ccdDir, c.Name)
-	var out []model.Change
 	var cc openvpn.CCD
 	old, err := fsys.ReadFile(ccdPath)
 	switch {
 	case err == nil:
-		out = append(out, model.Change{
+		t.Backup = &model.Change{
 			Kind: "write", Path: path.Join(backupDir, "ccd-"+c.Name+"."+now.Format("20060102-150405")),
 			Content: string(old), Perm: fs.FileMode(0o600), Summary: "Back up " + ccdPath,
-		})
+		}
 		cc = openvpn.ParseCCD(old)
 	case errors.Is(err, fs.ErrNotExist):
 	default:
-		return nil, nil, fmt.Errorf("read %s: %w", ccdPath, err)
+		return Takeover{}, fmt.Errorf("read %s: %w", ccdPath, err)
 	}
 	if !cc.VPNIP.IsValid() {
 		cc.VPNIP, cc.Mask = c.VPNIP, "255.255.255.0"
 	}
 	cc.SplitTunnel = true
 	cc.Routes = targetIPs(c.Access.Targets)
-	out = append(out, cmds...)
-	out = append(out, model.Change{
+	t.CCD = model.Change{
 		Kind: "write", Path: ccdPath, Content: string(cc.Render()), Perm: fs.FileMode(0o644),
 		Summary: "Set split tunnel with routes to the allowed targets in " + ccdPath,
-	})
-	return out, newRules, nil
+	}
+	return t, nil
 }
 
 func targetIPs(ts []model.Target) []netip.Addr {

@@ -37,7 +37,7 @@ func byName(cs []Candidate, name string) *Candidate {
 }
 
 func TestDetect_ConvertsAllowAndDrop(t *testing.T) {
-	cs := Detect(fixture(t, "rules.v4"), "LAZYPIVPN", tkClients)
+	cs := Detect(fixture(t, "rules.v4"), "LAZYPIVPN", "tun0", tkClients)
 	c := byName(cs, "guest-tablet")
 	if c == nil {
 		t.Fatalf("no guest-tablet candidate: %+v", cs)
@@ -56,7 +56,7 @@ func TestDetect_ConvertsAllowAndDrop(t *testing.T) {
 }
 
 func TestDetect_MangleShape(t *testing.T) { // R1 + R2: real-world shape
-	cs := Detect(fixture(t, "rules.v4"), "LAZYPIVPN", tkClients)
+	cs := Detect(fixture(t, "rules.v4"), "LAZYPIVPN", "tun0", tkClients)
 	c := byName(cs, "bob-laptop")
 	if c == nil {
 		t.Fatalf("no bob-laptop candidate: %+v", cs)
@@ -81,7 +81,7 @@ func TestDetect_MangleShape(t *testing.T) { // R1 + R2: real-world shape
 func detectOne(t *testing.T, rules string) *Candidate {
 	t.Helper()
 	src := "*filter\n:FORWARD DROP [0:0]\n" + rules + "COMMIT\n"
-	cs := Detect([]byte(src), "LAZYPIVPN", tkClients)
+	cs := Detect([]byte(src), "LAZYPIVPN", "tun0", tkClients)
 	if len(cs) != 1 {
 		t.Fatalf("candidates = %+v", cs)
 	}
@@ -118,7 +118,7 @@ func TestDetect_ShapeOptions(t *testing.T) { // R2
 }
 
 func TestDetect_UnconvertibleLeftAlone(t *testing.T) {
-	cs := Detect(fixture(t, "rules-unconvertible.v4"), "LAZYPIVPN", tkClients)
+	cs := Detect(fixture(t, "rules-unconvertible.v4"), "LAZYPIVPN", "tun0", tkClients)
 	if len(cs) != 2 {
 		t.Fatalf("candidates = %+v", cs)
 	}
@@ -146,7 +146,7 @@ func TestDetect_UnconvertibleVariants(t *testing.T) {
 		"-A FORWARD -s 10.8.0.6/32 -d 192.0.2.20/32 -p icmp -j ACCEPT",                 // icmp
 		`-A FORWARD -s 10.8.0.6/32 -d 192.0.2.20/32 -m comment --comment "x -j ACCEPT`, // bad quote
 	} {
-		cs := Detect([]byte("*filter\n"+l+"\nCOMMIT\n"), "LAZYPIVPN", tkClients)
+		cs := Detect([]byte("*filter\n"+l+"\nCOMMIT\n"), "LAZYPIVPN", "tun0", tkClients)
 		if len(cs) != 1 || len(cs[0].Unconvertible) != 1 || len(cs[0].Lines) != 0 {
 			t.Errorf("%q: %+v", l, cs)
 		}
@@ -161,7 +161,7 @@ func TestDetect_TargetWithoutDropIsUnconvertible(t *testing.T) {
 }
 
 func TestDetect_IgnoresOwnBlockAndOtherClients(t *testing.T) {
-	cs := Detect(fixture(t, "rules.v4"), "LAZYPIVPN", tkClients)
+	cs := Detect(fixture(t, "rules.v4"), "LAZYPIVPN", "tun0", tkClients)
 	if byName(cs, "alice-phone") != nil {
 		t.Errorf("own block picked up: %+v", cs)
 	}
@@ -178,7 +178,7 @@ func TestDetect_IgnoresOwnBlockAndOtherClients(t *testing.T) {
 }
 
 func TestDetect_ConntrackOnlyIsNotACandidate(t *testing.T) {
-	cs := Detect([]byte("*filter\n-A FORWARD -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\nCOMMIT\n"), "LAZYPIVPN", tkClients)
+	cs := Detect([]byte("*filter\n-A FORWARD -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\nCOMMIT\n"), "LAZYPIVPN", "tun0", tkClients)
 	if len(cs) != 0 {
 		t.Fatalf("%+v", cs)
 	}
@@ -202,7 +202,7 @@ func tkFS(t *testing.T, ccd string) (sys.FS, string) {
 
 func guestCandidate(t *testing.T) (Candidate, []byte) {
 	rules := fixture(t, "rules.v4")
-	c := byName(Detect(rules, "LAZYPIVPN", tkClients), "guest-tablet")
+	c := byName(Detect(rules, "LAZYPIVPN", "tun0", tkClients), "guest-tablet")
 	if c == nil {
 		t.Fatal("no candidate")
 	}
@@ -212,16 +212,17 @@ func guestCandidate(t *testing.T) (Candidate, []byte) {
 func TestTakeoverPlan_Order(t *testing.T) {
 	c, rules := guestCandidate(t)
 	fsys, ccdDir := tkFS(t, "ifconfig-push 10.8.0.6 255.255.255.0\nkeepalive 10 60\n")
-	ch, newRules, err := TakeoverPlan(c, fsys, ccdDir, "/var/backups/lazypivpn", rules, tkNow)
+	tk, err := TakeoverPlan(c, fsys, ccdDir, "/var/backups/lazypivpn", rules, tkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ch) != 5 { // backup, 3x -D, ccd write
-		t.Fatalf("changes = %d: %+v", len(ch), ch)
+	newRules := tk.NewRulesV4
+	if tk.Backup == nil || len(tk.Removals) != 3 {
+		t.Fatalf("plan = %+v", tk)
 	}
-	if ch[0].Kind != "write" || ch[0].Path != "/var/backups/lazypivpn/ccd-guest-tablet.20261230-101112" ||
-		ch[0].Perm != 0o600 || !strings.Contains(ch[0].Content, "keepalive 10 60") {
-		t.Errorf("backup = %+v", ch[0])
+	if bk := *tk.Backup; bk.Kind != "write" || bk.Path != "/var/backups/lazypivpn/ccd-guest-tablet.20261230-101112" ||
+		bk.Perm != 0o600 || !strings.Contains(bk.Content, "keepalive 10 60") {
+		t.Errorf("backup = %+v", bk)
 	}
 	want := []string{
 		"iptables -w -t filter -D FORWARD -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
@@ -229,12 +230,12 @@ func TestTakeoverPlan_Order(t *testing.T) {
 		"iptables -w -t filter -D FORWARD -s 10.8.0.6/32 -j DROP",
 	}
 	for i, w := range want {
-		g := ch[1+i]
+		g := tk.Removals[i]
 		if g.Kind != "command" || strings.Join(g.Args, " ") != w || !g.TolerateExit1 {
-			t.Errorf("change %d = %+v", 1+i, g)
+			t.Errorf("removal %d = %+v", i, g)
 		}
 	}
-	cc := ch[4]
+	cc := tk.CCD
 	if cc.Kind != "write" || cc.Path != "/etc/openvpn/ccd/guest-tablet" {
 		t.Fatalf("ccd write = %+v", cc)
 	}
@@ -261,23 +262,24 @@ func TestTakeoverPlan_Order(t *testing.T) {
 
 func TestTakeoverPlan_MangleTableInArgv(t *testing.T) {
 	rules := fixture(t, "rules.v4")
-	c := *byName(Detect(rules, "LAZYPIVPN", tkClients), "bob-laptop")
+	c := *byName(Detect(rules, "LAZYPIVPN", "tun0", tkClients), "bob-laptop")
 	fsys := sys.FS{Root: t.TempDir()}
-	ch, newRules, err := TakeoverPlan(c, fsys, "/etc/openvpn/ccd", "/b", rules, tkNow)
+	tk, err := TakeoverPlan(c, fsys, "/etc/openvpn/ccd", "/b", rules, tkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ch) != 3 { // no ccd file: no backup; 2x -D, ccd write
-		t.Fatalf("changes = %+v", ch)
+	newRules := tk.NewRulesV4
+	if tk.Backup != nil || len(tk.Removals) != 2 { // no ccd file: no backup
+		t.Fatalf("plan = %+v", tk)
 	}
-	got := strings.Join(ch[0].Args, " ")
+	got := strings.Join(tk.Removals[0].Args, " ")
 	if got != "iptables -w -t mangle -D PREROUTING -s 10.8.0.2/32 -d 192.0.2.20/32 -i tun0 -p tcp -m tcp --dport 8443 -m comment --comment bob-media-only -j ACCEPT" {
 		t.Errorf("argv = %s", got)
 	}
 	if strings.Contains(string(newRules), "bob-media-only") || !strings.Contains(string(newRules), "*mangle\n:PREROUTING ACCEPT [0:0]\nCOMMIT") {
 		t.Errorf("mangle section wrong:\n%s", newRules)
 	}
-	parsed := openvpn.ParseCCD([]byte(ch[2].Content))
+	parsed := openvpn.ParseCCD([]byte(tk.CCD.Content))
 	if parsed.VPNIP != c.VPNIP || !parsed.SplitTunnel {
 		t.Errorf("new ccd = %+v", parsed)
 	}
@@ -287,7 +289,7 @@ func TestTakeoverPlan_Errors(t *testing.T) {
 	c, rules := guestCandidate(t)
 	fsys, ccdDir := tkFS(t, "")
 	call := func(c Candidate, rules []byte) error {
-		_, _, err := TakeoverPlan(c, fsys, ccdDir, "/b", rules, tkNow)
+		_, err := TakeoverPlan(c, fsys, ccdDir, "/b", rules, tkNow)
 		return err
 	}
 	bad := c
@@ -338,8 +340,47 @@ func TestTakeoverPlan_UnsafeTokens(t *testing.T) { // R6
 	} {
 		c := base
 		c.Lines = []RuleLine{rl}
-		if _, _, err := TakeoverPlan(c, fsys, ccdDir, "/b", rules, tkNow); err == nil {
+		if _, err := TakeoverPlan(c, fsys, ccdDir, "/b", rules, tkNow); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestDetect_OrderAndPlacement(t *testing.T) { // I1
+	acc := "-A FORWARD -s 10.8.0.6/32 -d 192.0.2.20/32 -j ACCEPT\n"
+	drop := "-A FORWARD -s 10.8.0.6/32 -j DROP\n"
+	ct := "-A FORWARD -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n"
+	for name, src := range map[string]string{
+		"drop before accept":    "*filter\n" + drop + acc + "COMMIT\n",
+		"two terminals":         "*filter\n" + acc + drop + drop + "COMMIT\n",
+		"accept without drop":   "*filter\n" + acc + "COMMIT\n",
+		"different tables":      "*filter\n" + acc + "COMMIT\n*mangle\n-A PREROUTING -s 10.8.0.6/32 -j DROP\nCOMMIT\n",
+		"different chains":      "*filter\n" + acc + "COMMIT\n*raw\n-A PREROUTING -s 10.8.0.6/32 -j DROP\nCOMMIT\n",
+		"conntrack other chain": "*filter\n" + acc + "-A INPUT -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n" + drop + "COMMIT\n",
+	} {
+		cs := Detect([]byte(src), "LAZYPIVPN", "tun0", tkClients)
+		if len(cs) != 1 || len(cs[0].Lines) != 0 || len(cs[0].Unconvertible) == 0 || cs[0].Access.Limited || len(cs[0].Access.Targets) != 0 {
+			t.Errorf("%s: %+v", name, cs)
+		}
+	}
+	// conntrack anywhere in the chain, before or after, is fine
+	for _, src := range []string{
+		"*filter\n" + ct + acc + drop + "COMMIT\n",
+		"*filter\n" + acc + drop + ct + "COMMIT\n",
+	} {
+		cs := Detect([]byte(src), "LAZYPIVPN", "tun0", tkClients)
+		if len(cs) != 1 || len(cs[0].Lines) != 3 || len(cs[0].Unconvertible) != 0 || !cs[0].Access.Limited {
+			t.Errorf("%+v", cs)
+		}
+	}
+}
+
+func TestDetect_VPNDeviceOnly(t *testing.T) { // I2
+	src := "*mangle\n-A PREROUTING -s 10.8.0.6/32 -i tun0 -j DROP\nCOMMIT\n"
+	if cs := Detect([]byte(src), "LAZYPIVPN", "tun0", tkClients); len(cs) != 1 || len(cs[0].Lines) != 1 {
+		t.Errorf("tun0: %+v", cs)
+	}
+	if cs := Detect([]byte(src), "LAZYPIVPN", "tun1", tkClients); len(cs) != 1 || len(cs[0].Lines) != 0 || len(cs[0].Unconvertible) != 1 {
+		t.Errorf("dev mismatch: %+v", cs)
 	}
 }
