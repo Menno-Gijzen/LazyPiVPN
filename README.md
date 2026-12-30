@@ -28,13 +28,15 @@ make pi            # static linux/arm64 binary -> dist/lazypivpn-linux-arm64
 Copy the binary to the server and install it:
 
 ```sh
-scp dist/lazypivpn-linux-arm64 pi@example.com:/tmp/lazypivpn
+sha256sum dist/lazypivpn-linux-arm64
+scp dist/lazypivpn-linux-arm64 pi@example.com:lazypivpn.new
 ssh pi@example.com
-sudo install -m 0755 /tmp/lazypivpn /usr/local/bin/lazypivpn
+sha256sum ~/lazypivpn.new        # compare with the local checksum
+sudo install -m 0755 ~/lazypivpn.new /usr/local/bin/lazypivpn
 sudo lazypivpn
 ```
 
-`make deploy` does the `scp` step for you using `LAZYPIVPN_DEPLOY_TARGET` from a local `.env` and prints the `install` command; it never installs anything itself. `make build` builds for the current host.
+`make deploy` does the `scp` step for you using `LAZYPIVPN_DEPLOY_TARGET` from a local `.env`. It stages the binary in the remote user's home (never in world-writable `/tmp`), prints the local SHA-256, and prints the `sha256sum` and `install` commands for you to run; it never installs anything itself. `make build` builds for the current host.
 
 ## Configuration
 
@@ -55,6 +57,10 @@ Most values are auto-detected from PiVPN's `setupVars.conf` and OpenVPN's `serve
 | `LAZYPIVPN_STATUS_FILE` | auto | OpenVPN status file (from `server.conf`) |
 | `LAZYPIVPN_OVPN_DIR` | auto | Directory with `.ovpn` files (from `setupVars.conf`) |
 | `LAZYPIVPN_UNIT` | `openvpn@server` | systemd unit of the OpenVPN server |
+
+### Settings screen
+
+Press `s` to edit the configuration values inside the TUI, e.g. when the server gets a new address and `LAZYPIVPN_SSH_TARGET` changes. Changes show a preview and need confirmation. They are written atomically to the env file that was loaded (or `/etc/lazypivpn/.env` when running as root) and take effect without restarting. `LAZYPIVPN_CHAIN` and any key overridden by a real environment variable are read-only; `LAZYPIVPN_DEPLOY_TARGET` is dev-only and not shown.
 
 Example `.env` (documentation addresses only):
 
@@ -96,6 +102,7 @@ Layout: Server, Profiles and Connected panels on the left; details of the select
 | `x` | Remove the `.ovpn` copy from the server (it can only be recreated by adding a new profile) |
 | `F` | Repair missing firewall hooks |
 | `T` | Take over hand-written per-client rules |
+| `s` | Settings (edit the env-file values, see below) |
 | `r` | Refresh |
 | `?` | Help |
 | `Q` | Quit |

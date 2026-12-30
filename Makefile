@@ -18,6 +18,8 @@ deploy: pi
 	case "$$target" in -*) echo "invalid deploy target (starts with '-')" >&2; exit 1;; esac; \
 	if ! printf '%s' "$$target" | grep -Eq '^[A-Za-z0-9._-]+@[A-Za-z0-9.:_-]+$$'; then \
 		echo "invalid deploy target: must look like user@host" >&2; exit 1; fi; \
-	scp -- $(BIN) "$$target:/tmp/lazypivpn" && \
-	echo "Copied. On the server run:" && \
-	echo "  sudo install -m 0755 /tmp/lazypivpn /usr/local/bin/lazypivpn"
+	scp -- $(BIN) "$$target:lazypivpn.new" && \
+	echo "Local sha256: $$(sha256sum $(BIN) | cut -d' ' -f1)" && \
+	echo "Copied to ~/lazypivpn.new. On the server run:" && \
+	echo "  sha256sum ~/lazypivpn.new    # must match the local sha256 above" && \
+	echo "  sudo install -m 0755 ~/lazypivpn.new /usr/local/bin/lazypivpn"
