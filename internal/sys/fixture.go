@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // FixtureRunner backs `--fixture` demo mode. Read-only probes get canned
 // answers (journal from <Dir>/journal.txt); every mutating command is
 // recorded in Calls/Stdins and never executed.
 type FixtureRunner struct {
+	mu     sync.Mutex
 	Dir    string
 	Calls  [][]string
 	Stdins []string
@@ -42,6 +44,8 @@ func (f *FixtureRunner) RunStdin(_ context.Context, stdin string, name string, a
 			return []byte{}, nil
 		}
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.Calls = append(f.Calls, append([]string{name}, args...))
 	f.Stdins = append(f.Stdins, stdin)
 	return []byte{}, nil

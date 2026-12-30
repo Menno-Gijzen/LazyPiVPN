@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -143,10 +144,24 @@ func (a *app) profilesPanel(w, h int) string {
 func (a *app) connectedPanel(w, h int) string {
 	ps := connected(a.snap.Profiles)
 	return a.listPanel(fmt.Sprintf("[3] Connected (%d)", len(ps)), ps, 3, w, h, func(p model.Profile) string {
-		ip := ""
-		if p.VPNIP.IsValid() {
-			ip = " " + styDim.Render(p.VPNIP.String())
+		dur := ""
+		if p.Session != nil {
+			dur = " " + styDim.Render(duration(a.now().Sub(p.Session.Since)))
 		}
-		return styConnected.Render("●") + " " + p.Name + ip
+		return styConnected.Render("●") + " " + p.Name + dur
 	})
+}
+
+func duration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	d = d.Round(time.Minute)
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("%dd%02dh", int(d.Hours())/24, int(d.Hours())%24)
 }

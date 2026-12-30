@@ -44,6 +44,7 @@ func fixtureSnap() core.Snapshot {
 
 func newTestApp(snap core.Snapshot) *app {
 	a := newApp(func(context.Context) (core.Snapshot, error) { return snap, nil })
+	a.now = func() time.Time { return t0.Add(2*time.Hour + 14*time.Minute) }
 	var m tea.Model = a
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 35})
 	m, _ = m.Update(snapshotMsg{Snapshot: snap})
@@ -334,4 +335,75 @@ func TestFixtureTree_Renders(t *testing.T) {
 	if os.Getenv("TUI_DUMP") != "" {
 		t.Log("\n" + v)
 	}
+}
+
+func TestBanner_NoLimitedClients_NoHooksBanner(t *testing.T) {
+	s := fixtureSnap()
+	s.Profiles[2].Access = model.Access{}
+	s.Hooks = access.Hooks{}
+	if v := newTestApp(s).View(); strings.Contains(v, "press F") {
+		t.Errorf("banner without limited clients\n%s", v)
+	}
+}
+
+func TestBanner_HookCheckError_IsWarningNotBanner(t *testing.T) {
+	s := fixtureSnap()
+	s.Hooks = access.Hooks{}
+	s.Warnings = []string{"cannot check the firewall hooks: exec: iptables not found"}
+	v := newTestApp(s).View()
+	mustContain(t, v, "cannot check the firewall hooks")
+	if strings.Contains(v, "press F") {
+		t.Errorf("F banner on hook-check error\n%s", v)
+	}
+}
+
+func TestBanner_CoreHooksWarningNotDuplicated(t *testing.T) {
+	s := fixtureSnap()
+	s.Hooks.Forward = false
+	s.Warnings = []string{"firewall hooks missing (FORWARD): limits may not be enforced, re-apply the firewall"}
+	v := newTestApp(s).View()
+	mustContain(t, v, "press F to repair")
+	if strings.Contains(v, "re-apply the firewall") {
+		t.Error("core warning duplicated")
+	}
+}
+
+func TestSelectionFollowsProfileAcrossRefresh(t *testing.T) {
+	a := press(newTestApp(fixtureSnap()), "2", "j", "j") // guest-tablet
+	s := fixtureSnap()
+	// a new profile sorts in front, bob disappears
+	s.Profiles = []model.Profile{{Name: "aaa-new"}, s.Profiles[0], s.Profiles[2]}
+	var m tea.Model = a
+	m, _ = m.Update(snapshotMsg{Snapshot: s})
+	if p := m.(*app).selected(); p == nil || p.Name != "guest-tablet" {
+		t.Fatalf("selected = %+v", p)
+	}
+	// selected profile vanished: clamp
+	s.Profiles = s.Profiles[:1]
+	m, _ = m.Update(snapshotMsg{Snapshot: s})
+	if p := m.(*app).selected(); p == nil || p.Name != "aaa-new" {
+		t.Fatalf("after removal selected = %+v", p)
+	}
+	// connected panel follows too
+	b := press(newTestApp(fixtureSnap()), "3")
+	s2 := fixtureSnap()
+	other := model.Profile{Name: "aaa-conn", Session: &model.Session{Name: "aaa-conn", Since: t0}}
+	s2.Profiles = append([]model.Profile{other}, s2.Profiles...)
+	m = b
+	m, _ = m.Update(snapshotMsg{Snapshot: s2})
+	if p := m.(*app).selected(); p == nil || p.Name != "alice-phone" {
+		t.Fatalf("connected selected = %+v", p)
+	}
+}
+
+func TestBar_KeepsHelpAndQuitAt80Cols(t *testing.T) {
+	var m tea.Model = newTestApp(fixtureSnap())
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	lines := strings.Split(m.View(), "\n")
+	bar := lines[len(lines)-1]
+	mustContain(t, bar, "? help", "Q quit")
+}
+
+func TestConnectedShowsDuration(t *testing.T) {
+	mustContain(t, newTestApp(fixtureSnap()).View(), "2h14m")
 }

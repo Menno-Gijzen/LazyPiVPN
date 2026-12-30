@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"lazypivpn/internal/core"
 	"lazypivpn/internal/model"
@@ -32,6 +33,7 @@ type app struct {
 	err      error
 	inflight bool
 
+	now    func() time.Time
 	w, h   int
 	focus  int    // 1..3
 	sel    [3]int // selected row per panel (index 1 = profiles, 2 = connected)
@@ -43,7 +45,7 @@ type app struct {
 func New(s *core.Service) tea.Model { return newApp(s.Snapshot) }
 
 func newApp(fetch func(context.Context) (core.Snapshot, error)) *app {
-	return &app{fetch: fetch, focus: 2}
+	return &app{fetch: fetch, focus: 2, now: time.Now}
 }
 
 func (a *app) Init() tea.Cmd { return tea.Batch(a.startFetch(), tick()) }
@@ -78,8 +80,25 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.err = m.err
 			break
 		}
+		names := [2]string{}
+		for i, panel := range []int{2, 3} {
+			if p := a.profileAt(panel); p != nil {
+				names[i] = p.Name
+			}
+		}
 		a.err, a.snap, a.loaded = nil, m.Snapshot, true
 		a.clamp()
+		// keep the same profile selected when rows moved
+		for i, panel := range []int{2, 3} {
+			if names[i] == "" {
+				continue
+			}
+			for j, p := range a.listFor(panel) {
+				if p.Name == names[i] {
+					a.sel[panel-1] = j
+				}
+			}
+		}
 	case tea.KeyMsg:
 		return a.key(m)
 	}
@@ -152,17 +171,24 @@ func (a *app) clamp() {
 }
 
 // selected is the profile under the cursor of the focused panel, or nil.
-func (a *app) selected() *model.Profile {
-	var list []model.Profile
-	switch a.focus {
+func (a *app) selected() *model.Profile { return a.profileAt(a.focus) }
+
+func (a *app) listFor(panel int) []model.Profile {
+	switch panel {
 	case 2:
-		list = a.snap.Profiles
+		return a.snap.Profiles
 	case 3:
-		list = connected(a.snap.Profiles)
-	default:
+		return connected(a.snap.Profiles)
+	}
+	return nil
+}
+
+func (a *app) profileAt(panel int) *model.Profile {
+	list := a.listFor(panel)
+	if panel < 1 || panel > 3 {
 		return nil
 	}
-	if i := a.sel[a.focus-1]; i >= 0 && i < len(list) {
+	if i := a.sel[panel-1]; i >= 0 && i < len(list) {
 		return &list[i]
 	}
 	return nil
@@ -170,7 +196,28 @@ func (a *app) selected() *model.Profile {
 
 func (a *app) hooksMissing() bool {
 	h := a.snap.Hooks
-	return a.loaded && (!h.Forward || (h.DockerUserExists && !h.DockerUser) || !h.Input)
+	if !a.loaded || a.hookCheckFailed() {
+		return false
+	}
+	limited := false
+	for _, p := range a.snap.Profiles {
+		if !p.Revoked && p.Access.Limited {
+			limited = true
+		}
+	}
+	return limited && (!h.Forward || (h.DockerUserExists && !h.DockerUser) || !h.Input)
+}
+
+// core reports a failed hook check only as a warning with this prefix.
+const hookCheckWarn = "cannot check the firewall hooks"
+
+func (a *app) hookCheckFailed() bool {
+	for _, w := range a.snap.Warnings {
+		if strings.HasPrefix(w, hookCheckWarn) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) takeoverCount() int {
@@ -193,9 +240,16 @@ func (a *app) banner() []string {
 		b = append(b, styWarn.Render(fmt.Sprintf("%d hand-written rules can be taken over — press T", n)))
 	}
 	const maxWarn = 3
-	for i, w := range a.snap.Warnings {
+	var warns []string
+	for _, w := range a.snap.Warnings {
+		if strings.HasPrefix(w, "firewall hooks missing") { // shown as the F banner
+			continue
+		}
+		warns = append(warns, w)
+	}
+	for i, w := range warns {
 		if i == maxWarn {
-			b = append(b, styDim.Render(fmt.Sprintf("… and %d more warnings", len(a.snap.Warnings)-maxWarn)))
+			b = append(b, styDim.Render(fmt.Sprintf("… and %d more warnings", len(warns)-maxWarn)))
 			break
 		}
 		b = append(b, styWarn.Render("! "+w))
@@ -207,11 +261,22 @@ func (a *app) banner() []string {
 }
 
 func (a *app) bar() string {
+	render := func(h hint) string { return styKey.Render(h.key) + " " + styLabel.Render(h.label) }
+	hs := a.hints()
+	tail := render(hs[len(hs)-2]) + "  " + render(hs[len(hs)-1]) // ? help, Q quit stay visible
+	budget := a.w - lipgloss.Width(tail) - 2
 	var parts []string
-	for _, h := range a.hints() {
-		parts = append(parts, styKey.Render(h.key)+" "+styLabel.Render(h.label))
+	used := 0
+	for _, h := range hs[:len(hs)-2] {
+		r := render(h)
+		if w := lipgloss.Width(r) + 2; used+w > budget && a.w > 0 {
+			break
+		} else {
+			used += w
+		}
+		parts = append(parts, r)
 	}
-	return strings.Join(parts, "  ")
+	return strings.Join(append(parts, tail), "  ")
 }
 
 func (a *app) View() string {

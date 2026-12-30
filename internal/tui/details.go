@@ -67,7 +67,7 @@ func (a *app) profileDetails(p model.Profile) []string {
 	case p.Revoked:
 		s := "revoked"
 		if !p.RevokedAt.IsZero() {
-			s += " on " + p.RevokedAt.Format(dateFmt)
+			s += " on " + p.RevokedAt.Local().Format(dateFmt)
 		}
 		l = append(l, kv("Status", styDim.Render(s)))
 	case p.Session != nil:
@@ -79,15 +79,15 @@ func (a *app) profileDetails(p model.Profile) []string {
 		l = append(l, kv("VPN IP", p.VPNIP.String()))
 	}
 	if !p.Created.IsZero() {
-		l = append(l, kv("Created", p.Created.Format(dateFmt)))
+		l = append(l, kv("Created", p.Created.Local().Format(dateFmt)))
 	}
 	if !p.Expires.IsZero() {
-		l = append(l, kv("Expires", p.Expires.Format(dateFmt)))
+		l = append(l, kv("Expires", p.Expires.Local().Format(dateFmt)))
 	}
 	if s := p.Session; s != nil {
 		l = append(l,
 			kv("From", s.RealAddr),
-			kv("Since", s.Since.Format(timeFmt)),
+			kv("Since", s.Since.Local().Format(timeFmt)),
 			kv("Traffic", fmt.Sprintf("↓ %s  ↑ %s", humanBytes(s.BytesIn), humanBytes(s.BytesOut))),
 		)
 	} else if !p.Revoked {
@@ -107,10 +107,10 @@ func (a *app) profileDetails(p model.Profile) []string {
 
 func (a *app) lastSeen(p model.Profile) string {
 	if p.LastSeenKnown {
-		return p.LastSeen.Format(timeFmt)
+		return p.LastSeen.Local().Format(timeFmt)
 	}
 	if o := a.snap.OldestLog; !o.IsZero() {
-		return "unknown (before " + o.Format(dateFmt) + ")"
+		return "unknown (before " + o.Local().Format(dateFmt) + ")"
 	}
 	return "unknown"
 }
@@ -167,5 +167,5 @@ func logLine(e model.LogEvent) string {
 	default:
 		mark = styWarn.Render("▼ " + fmt.Sprintf("%-10s", string(e.Kind)))
 	}
-	return e.Time.Format(timeFmt) + "  " + mark + "  " + e.Name
+	return e.Time.Local().Format(timeFmt) + "  " + mark + "  " + e.Name
 }
