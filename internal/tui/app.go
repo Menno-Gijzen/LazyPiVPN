@@ -22,12 +22,14 @@ const (
 type snapshotMsg struct {
 	core.Snapshot
 	err error
+	gen int // see app.gen
 }
 
 type tickMsg struct{}
 
 type app struct {
 	fetch    func(context.Context) (core.Snapshot, error)
+	force    func(context.Context) (core.Snapshot, error) // manual refresh: bypasses the journal cache
 	snap     core.Snapshot
 	loaded   bool
 	err      error
@@ -39,32 +41,48 @@ type app struct {
 	sel    [3]int // selected row per panel (index 1 = profiles, 2 = connected)
 	help   bool
 	notice string
+
+	pl         planner
+	form       *form
+	dlg        *dialog
+	applying   bool
+	applyTitle string
+	spin       int
+	// gen invalidates refreshes that started before an apply finished.
+	gen int
 }
 
 // New returns the root model.
-func New(s *core.Service) tea.Model { return newApp(s.Snapshot) }
-
-func newApp(fetch func(context.Context) (core.Snapshot, error)) *app {
-	return &app{fetch: fetch, focus: 2, now: time.Now}
+func New(s *core.Service) tea.Model {
+	a := newApp(s.Snapshot)
+	a.force, a.pl = s.SnapshotForce, s
+	return a
 }
 
-func (a *app) Init() tea.Cmd { return tea.Batch(a.startFetch(), tick()) }
+func newApp(fetch func(context.Context) (core.Snapshot, error)) *app {
+	return &app{fetch: fetch, force: fetch, focus: 2, now: time.Now}
+}
+
+func (a *app) Init() tea.Cmd { return tea.Batch(a.startFetch(false), tick()) }
 
 func tick() tea.Cmd { return tea.Tick(refreshEvery, func(time.Time) tea.Msg { return tickMsg{} }) }
 
 // startFetch runs Snapshot off the UI goroutine. It returns nil while a
 // refresh is already in flight, so refreshes never stack.
-func (a *app) startFetch() tea.Cmd {
-	if a.inflight {
+func (a *app) startFetch(force bool) tea.Cmd {
+	if a.applying || a.inflight {
 		return nil
 	}
 	a.inflight = true
-	fetch := a.fetch
+	fetch, gen := a.fetch, a.gen
+	if force {
+		fetch = a.force
+	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 		defer cancel()
 		s, err := fetch(ctx)
-		return snapshotMsg{Snapshot: s, err: err}
+		return snapshotMsg{Snapshot: s, err: err, gen: gen}
 	}
 }
 
@@ -73,31 +91,23 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		a.w, a.h = m.Width, m.Height
 	case tickMsg:
-		return a, tea.Batch(a.startFetch(), tick())
+		return a, tea.Batch(a.startFetch(false), tick())
 	case snapshotMsg:
 		a.inflight = false
+		if m.gen != a.gen {
+			break
+		}
 		if m.err != nil {
 			a.err = m.err
 			break
 		}
-		names := [2]string{}
-		for i, panel := range []int{2, 3} {
-			if p := a.profileAt(panel); p != nil {
-				names[i] = p.Name
-			}
-		}
-		a.err, a.snap, a.loaded = nil, m.Snapshot, true
-		a.clamp()
-		// keep the same profile selected when rows moved
-		for i, panel := range []int{2, 3} {
-			if names[i] == "" {
-				continue
-			}
-			for j, p := range a.listFor(panel) {
-				if p.Name == names[i] {
-					a.sel[panel-1] = j
-				}
-			}
+		a.takeSnapshot(m.Snapshot)
+	case applyDoneMsg:
+		a.applyDone(m)
+	case spinMsg:
+		if a.applying {
+			a.spin++
+			return a, spin()
 		}
 	case tea.KeyMsg:
 		return a.key(m)
@@ -105,10 +115,48 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
+// takeSnapshot installs a fresh snapshot and keeps the same profiles selected.
+func (a *app) takeSnapshot(snap core.Snapshot) {
+	names := [2]string{}
+	for i, panel := range []int{2, 3} {
+		if p := a.profileAt(panel); p != nil {
+			names[i] = p.Name
+		}
+	}
+	a.err, a.snap, a.loaded = nil, snap, true
+	a.clamp()
+	for i, panel := range []int{2, 3} {
+		if names[i] == "" {
+			continue
+		}
+		for j, p := range a.listFor(panel) {
+			if p.Name == names[i] {
+				a.sel[panel-1] = j
+			}
+		}
+	}
+}
+
 func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	k := m.String()
 	if k == "ctrl+c" {
 		return a, tea.Quit
+	}
+	if a.applying { // keys are ignored while changes are being applied
+		return a, nil
+	}
+	if a.dlg != nil {
+		return a.dialogKey(m)
+	}
+	if a.form != nil {
+		submit, cancel := a.form.key(m)
+		switch {
+		case cancel:
+			a.form = nil
+		case submit:
+			a.submitForm()
+		}
+		return a, nil
 	}
 	if a.help {
 		a.help = false
@@ -129,18 +177,32 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "k", "up":
 		a.move(-1)
 	case "r":
-		return a, a.startFetch()
+		return a, a.startFetch(true)
 	case "F":
-		if a.hooksMissing() {
-			a.notice = "repair hooks: not yet implemented"
+		if a.hooksMissing() && a.pl != nil {
+			a.planThenPreview(a.pl.PlanRepairHooks)
 		}
 	case "T":
-		if a.takeoverCount() > 0 {
-			a.notice = "take over rules: not yet implemented"
+		if a.takeoverCount() > 0 && a.pl != nil {
+			a.startTakeover()
 		}
 	default:
-		if h, ok := a.hintFor(k); ok && k != "tab" {
-			a.notice = h.label + ": not yet implemented"
+		if _, ok := a.hintFor(k); !ok || a.pl == nil {
+			break
+		}
+		p := a.selected()
+		switch k {
+		case "a", "l":
+			a.openAddForm(k == "l")
+		case "e":
+			a.openEditForm(*p)
+		case "d":
+			a.startRevoke(p.Name)
+		case "x":
+			name := p.Name
+			a.planThenPreview(func() (model.Plan, error) { return a.pl.PlanRemoveOvpn(name) })
+		default:
+			a.notice = "not yet implemented"
 		}
 	}
 	return a, nil
@@ -286,6 +348,16 @@ func (a *app) View() string {
 	if a.help {
 		return a.helpView()
 	}
+	if a.applying {
+		return place(a.w, a.h, styInfo.Render(spinFrames[a.spin%len(spinFrames)]+" Applying "+a.applyTitle+"…")+"\n\n"+styDim.Render("keys are ignored until it finishes"))
+	}
+	if a.dlg != nil {
+		return a.dialogView()
+	}
+	if a.form != nil {
+		body, focus := a.form.view()
+		return a.modal(a.form.title(), body, focus, a.form.hint())
+	}
 	if a.w < 40 || a.h < 10 {
 		return fit("window too small", a.w, a.h)
 	}
@@ -331,4 +403,20 @@ func (a *app) helpView() string {
 	b.WriteString("\n" + styDim.Render("a/l/e/d/c/q/x only appear when they apply to the selection.") + "\n")
 	b.WriteString(styDim.Render("Any key closes this help."))
 	return place(a.w, a.h, b.String())
+}
+
+// submitForm validates the form; only a clean form builds a plan.
+func (a *app) submitForm() {
+	build := a.form.validate(a.pl)
+	if build == nil {
+		a.form.focusFirstError()
+		return
+	}
+	p, err := build()
+	if err != nil {
+		a.form.err = err.Error()
+		return
+	}
+	a.form = nil
+	a.openPreview(p, build)
 }

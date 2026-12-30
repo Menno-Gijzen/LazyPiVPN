@@ -164,11 +164,12 @@ func TestKeys_ServerPanelOnlyGlobal(t *testing.T) {
 	mustContain(t, v, "tab focus", "Q quit")
 }
 
-func TestKeys_StubsShowNotice(t *testing.T) {
-	a := press(newTestApp(fixtureSnap()), "2", "a")
-	if !strings.Contains(a.View(), "not yet implemented") {
-		t.Errorf("stub notice missing")
+func TestKeys_AddOpensForm(t *testing.T) {
+	a := send(fakeApp(&fakePlanner{}), "a")
+	if a.form == nil {
+		t.Fatal("a did not open the add form")
 	}
+	mustContain(t, a.View(), "Add profile", "Name", "Days", "1080")
 }
 
 func TestDetails_UnknownLastSeen(t *testing.T) {

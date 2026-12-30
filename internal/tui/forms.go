@@ -1,0 +1,443 @@
+package tui
+
+import (
+	"fmt"
+	"net/netip"
+	"strconv"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"lazypivpn/internal/access"
+	"lazypivpn/internal/core"
+	"lazypivpn/internal/model"
+)
+
+const (
+	defaultDays = 1080
+	maxDays     = 3650 // same bound as core
+)
+
+// field is one single-line text input with an inline error.
+type field struct {
+	label, val, err string
+}
+
+type targetRow struct{ ip, proto, ports, label field }
+
+func newTargetRow() targetRow {
+	return targetRow{
+		ip: field{label: "IP"}, proto: field{label: "Proto"},
+		ports: field{label: "Ports"}, label: field{label: "Label"},
+	}
+}
+
+func rowFor(t model.Target) targetRow {
+	r := newTargetRow()
+	r.ip.val, r.proto.val, r.label.val = t.IP.String(), t.Proto, t.Label
+	ps := make([]string, len(t.Ports))
+	for i, p := range t.Ports {
+		ps[i] = strconv.Itoa(int(p))
+	}
+	r.ports.val = strings.Join(ps, ",")
+	return r
+}
+
+type formKind int
+
+const (
+	formAdd formKind = iota
+	formAddLimited
+	formEdit
+)
+
+type form struct {
+	kind     formKind
+	profile  string // formEdit: profile being changed
+	name     field
+	days     field
+	vpnIP    field
+	limited  bool // formEdit: the full/limited toggle (always true for formAddLimited)
+	targets  []targetRow
+	targetsE string // error for the list as a whole
+	cursor   int
+	err      string // form-level error (e.g. a refused plan)
+
+	profiles []model.Profile
+	network  netip.Prefix
+}
+
+// slot is one focusable element of the form.
+type slot struct {
+	f      *field
+	toggle bool // full/limited toggle
+	add    bool // "+ add target"
+}
+
+func (f *form) slots() []slot {
+	var s []slot
+	if f.kind != formEdit {
+		s = append(s, slot{f: &f.name}, slot{f: &f.days})
+	}
+	if f.kind == formAddLimited {
+		s = append(s, slot{f: &f.vpnIP})
+	}
+	if f.kind == formEdit {
+		s = append(s, slot{toggle: true})
+	}
+	if f.kind != formAdd && f.limited {
+		for i := range f.targets {
+			r := &f.targets[i]
+			s = append(s, slot{f: &r.ip}, slot{f: &r.proto}, slot{f: &r.ports}, slot{f: &r.label})
+		}
+		s = append(s, slot{add: true})
+	}
+	return s
+}
+
+func (a *app) formBase(kind formKind) *form {
+	return &form{kind: kind, name: field{label: "Name"}, days: field{label: "Days", val: strconv.Itoa(defaultDays)},
+		vpnIP: field{label: "VPN IP"}, profiles: a.snap.Profiles, network: a.snap.Server.Network}
+}
+
+func (a *app) openAddForm(limited bool) {
+	if !a.loaded {
+		a.notice = "still loading — try again in a moment"
+		return
+	}
+	if !limited {
+		a.form = a.formBase(formAdd)
+		return
+	}
+	f := a.formBase(formAddLimited)
+	f.limited = true
+	f.targets = []targetRow{newTargetRow()}
+	var used []netip.Addr
+	for _, p := range f.profiles {
+		if p.VPNIP.IsValid() {
+			used = append(used, p.VPNIP)
+		}
+	}
+	if ip, err := access.AllocIP(f.network, used, netip.Addr{}); err != nil {
+		f.vpnIP.err = err.Error()
+	} else {
+		f.vpnIP.val = ip.String()
+	}
+	a.form = f
+}
+
+func (a *app) openEditForm(p model.Profile) {
+	f := a.formBase(formEdit)
+	f.profile = p.Name
+	f.limited = p.Access.Limited
+	for _, t := range p.Access.Targets {
+		f.targets = append(f.targets, rowFor(t))
+	}
+	a.form = f
+}
+
+// key edits the form. It reports whether the user asked to submit or cancel.
+func (f *form) key(m tea.KeyMsg) (submit, cancel bool) {
+	sl := f.slots()
+	f.cursor = max(0, min(f.cursor, len(sl)-1))
+	cur := sl[f.cursor]
+	switch k := m.String(); k {
+	case "esc":
+		return false, true
+	case "tab", "down":
+		f.cursor = (f.cursor + 1) % len(sl)
+	case "shift+tab", "up":
+		f.cursor = (f.cursor + len(sl) - 1) % len(sl)
+	case "enter":
+		if cur.add {
+			f.addRow()
+			return false, false
+		}
+		return true, false
+	case "ctrl+d":
+		f.deleteRow(cur)
+	case " ", "left", "right":
+		if cur.toggle {
+			f.toggle()
+			return false, false
+		}
+		if cur.add && k == " " {
+			f.addRow()
+			return false, false
+		}
+		if cur.f != nil && k == " " {
+			f.typeInto(cur.f, " ")
+		}
+	case "backspace":
+		if cur.f != nil && cur.f.val != "" {
+			r := []rune(cur.f.val)
+			cur.f.val, cur.f.err = string(r[:len(r)-1]), ""
+		}
+	case "ctrl+u":
+		if cur.f != nil {
+			cur.f.val, cur.f.err = "", ""
+		}
+	default:
+		if m.Type == tea.KeyRunes && cur.f != nil {
+			f.typeInto(cur.f, string(m.Runes))
+		}
+	}
+	return false, false
+}
+
+func (f *form) typeInto(fl *field, s string) {
+	fl.val += s
+	fl.err, f.err, f.targetsE = "", "", ""
+}
+
+func (f *form) toggle() {
+	f.limited = !f.limited
+	if f.limited && len(f.targets) == 0 {
+		f.targets = []targetRow{newTargetRow()}
+	}
+	f.err = ""
+}
+
+func (f *form) addRow() {
+	f.targets = append(f.targets, newTargetRow())
+	// focus the new row's IP field
+	for i, s := range f.slots() {
+		if s.f == &f.targets[len(f.targets)-1].ip {
+			f.cursor = i
+		}
+	}
+}
+
+func (f *form) deleteRow(cur slot) {
+	for i := range f.targets {
+		r := &f.targets[i]
+		if cur.f == &r.ip || cur.f == &r.proto || cur.f == &r.ports || cur.f == &r.label {
+			f.targets = append(f.targets[:i], f.targets[i+1:]...)
+			f.cursor = max(0, f.cursor-1)
+			return
+		}
+	}
+}
+
+// parsePorts reads "80, 443" into ports.
+func parsePorts(s string) ([]uint16, error) {
+	var out []uint16
+	for _, p := range strings.Split(s, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err != nil || n == 0 {
+			return nil, fmt.Errorf("%q is not a port (1-65535)", p)
+		}
+		out = append(out, uint16(n))
+	}
+	return out, nil
+}
+
+// targetFieldFor picks the row field an access.ValidateTarget error belongs to.
+func targetFieldFor(r *targetRow, err error) *field {
+	m := err.Error()
+	switch {
+	case strings.Contains(m, "protocol"):
+		return &r.proto
+	case strings.Contains(m, "label"):
+		return &r.label
+	case strings.Contains(m, "port"):
+		return &r.ports
+	}
+	return &r.ip
+}
+
+// validate checks every field. It returns a builder for the plan, or nil when
+// there are errors (shown inline); no plan is built then.
+func (f *form) validate(pl planner) func() (model.Plan, error) {
+	ok := true
+	bad := func(fl *field, msg string) { fl.err, ok = msg, false }
+	f.err, f.targetsE = "", ""
+	f.name.err, f.days.err, f.vpnIP.err = "", "", ""
+	var days int
+	if f.kind != formEdit {
+		f.name.val = strings.TrimSpace(f.name.val)
+		if err := core.ValidateName(f.name.val, f.profiles); err != nil {
+			bad(&f.name, err.Error())
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(f.days.val))
+		if err != nil || n < 1 || n > maxDays {
+			bad(&f.days, fmt.Sprintf("days must be a number from 1 to %d", maxDays))
+		}
+		days = n
+	}
+	var vip netip.Addr
+	if f.kind == formAddLimited {
+		var used []netip.Addr
+		for _, p := range f.profiles {
+			if p.VPNIP.IsValid() {
+				used = append(used, p.VPNIP)
+			}
+		}
+		var want netip.Addr
+		if s := strings.TrimSpace(f.vpnIP.val); s != "" {
+			a, err := netip.ParseAddr(s)
+			if err != nil {
+				bad(&f.vpnIP, "not an IP address")
+			}
+			want = a
+		}
+		a, err := access.AllocIP(f.network, used, want)
+		if err != nil {
+			bad(&f.vpnIP, err.Error())
+		}
+		vip = a
+	}
+	var targets []model.Target
+	if f.kind != formAdd && f.limited {
+		if len(f.targets) == 0 {
+			f.targetsE, ok = "add at least one target", false
+		}
+		for i := range f.targets {
+			r := &f.targets[i]
+			r.ip.err, r.proto.err, r.ports.err, r.label.err = "", "", "", ""
+			ip, err := netip.ParseAddr(strings.TrimSpace(r.ip.val))
+			if err != nil {
+				bad(&r.ip, "not an IPv4 address")
+				continue
+			}
+			ports, err := parsePorts(r.ports.val)
+			if err != nil {
+				bad(&r.ports, err.Error())
+				continue
+			}
+			t := model.Target{IP: ip, Proto: strings.ToLower(strings.TrimSpace(r.proto.val)), Ports: ports, Label: strings.TrimSpace(r.label.val)}
+			if err := access.ValidateTarget(t); err != nil {
+				bad(targetFieldFor(r, err), err.Error())
+				continue
+			}
+			targets = append(targets, t)
+		}
+	}
+	if !ok {
+		return nil
+	}
+	name := f.name.val
+	switch f.kind {
+	case formAdd:
+		return func() (model.Plan, error) { return pl.PlanAdd(name, days) }
+	case formAddLimited:
+		return func() (model.Plan, error) { return pl.PlanAddLimited(name, days, vip, targets) }
+	}
+	acc := model.Access{Limited: f.limited, Targets: targets}
+	profile := f.profile
+	return func() (model.Plan, error) { return pl.PlanEditAccess(profile, acc) }
+}
+
+func (f *form) title() string {
+	switch f.kind {
+	case formAdd:
+		return "Add profile"
+	case formAddLimited:
+		return "Add limited profile"
+	}
+	return "Change access: " + f.profile
+}
+
+func input(fl field, focused bool) string {
+	v := fl.val
+	if focused {
+		v += "▏"
+	}
+	s := "[" + v + "]"
+	if focused {
+		s = styKey.Render(s)
+	}
+	if fl.err != "" {
+		s += " " + styErr.Render("← "+fl.err)
+	}
+	return s
+}
+
+// view renders the form body and the line of the focused element.
+func (f *form) view() (lines []string, focus int) {
+	sl := f.slots()
+	f.cursor = max(0, min(f.cursor, len(sl)-1))
+	focused := func(fl *field) bool { return sl[f.cursor].f == fl }
+	line := func(fl *field, lab string) {
+		if focused(fl) {
+			focus = len(lines)
+		}
+		lines = append(lines, styLabel.Render(fmt.Sprintf(" %-10s", lab))+input(*fl, focused(fl)))
+	}
+	if f.kind != formEdit {
+		line(&f.name, "Name")
+		line(&f.days, "Days")
+	}
+	if f.kind == formAddLimited {
+		line(&f.vpnIP, "VPN IP")
+	}
+	if f.kind == formEdit {
+		if sl[f.cursor].toggle {
+			focus = len(lines)
+		}
+		full, lim := "(•) full access  ( ) limited", "( ) full access  (•) limited"
+		sel := full
+		if f.limited {
+			sel = lim
+		}
+		if sl[f.cursor].toggle {
+			sel = styKey.Render(sel)
+		}
+		lines = append(lines, styLabel.Render(" Access    ")+sel)
+	}
+	if f.kind != formAdd && f.limited {
+		lines = append(lines, "", styBold.Render(" Targets"))
+		for i := range f.targets {
+			r := &f.targets[i]
+			for _, p := range []struct {
+				fl  *field
+				lab string
+			}{{&r.ip, "IP"}, {&r.proto, "proto"}, {&r.ports, "ports"}, {&r.label, "label"}} {
+				if focused(p.fl) {
+					focus = len(lines)
+				}
+				lines = append(lines, fmt.Sprintf(" %s %s %s", styDim.Render(fmt.Sprintf("%d", i+1)),
+					styLabel.Render(fmt.Sprintf("%-6s", p.lab)), input(*p.fl, focused(p.fl))))
+			}
+		}
+		addLine := "  + add target"
+		if sl[f.cursor].add {
+			focus = len(lines)
+			addLine = styKey.Render(addLine)
+		}
+		lines = append(lines, addLine)
+		if f.targetsE != "" {
+			lines = append(lines, styErr.Render(" ← "+f.targetsE))
+		}
+		lines = append(lines, "", styWarn.Render(" Everything else is blocked."))
+	}
+	if f.err != "" {
+		lines = append(lines, "", styErr.Render(" "+f.err))
+	}
+	return lines, focus
+}
+
+func (f *form) hint() string {
+	h := "enter review · tab/↓ next · shift+tab/↑ back · esc cancel"
+	if f.kind != formAdd && f.limited {
+		h = "enter review · tab next · ctrl+d delete target row · esc cancel"
+	}
+	if f.kind == formEdit {
+		h += " · space toggles full/limited"
+	}
+	return h
+}
+
+// focusFirstError moves the cursor to the first field with an inline error.
+func (f *form) focusFirstError() {
+	for i, s := range f.slots() {
+		if s.f != nil && s.f.err != "" {
+			f.cursor = i
+			return
+		}
+	}
+}
