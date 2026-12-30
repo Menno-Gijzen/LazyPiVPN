@@ -88,27 +88,78 @@ func TestApply_StopsAtFirstError(t *testing.T) {
 func TestApply_StalePlanGuard(t *testing.T) {
 	e := newEnv(t, nil)
 	p := addLimited(t, e)
+	calls := len(e.fake.Calls)
 	// somebody edits rules.v4 between planning and applying
 	changed := e.read(t, "/etc/iptables/rules.v4") + "# edited by hand\n"
 	if err := e.fsys.WriteFile("/etc/iptables/rules.v4", []byte(changed), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	done, err := e.svc.Apply(context.Background(), p)
-	if err == nil || !strings.Contains(err.Error(), "changed since") {
+	if err == nil || !strings.Contains(err.Error(), "changed since") || done != 0 {
 		t.Fatalf("done=%d err=%v", done, err)
+	}
+	if len(e.fake.Calls) != calls {
+		t.Errorf("commands ran for a stale plan: %v", e.fake.Calls[calls:])
+	}
+	if _, err := e.fsys.Stat("/etc/openvpn/ccd/guest-2"); err == nil {
+		t.Error("ccd written for stale plan")
 	}
 	if e.read(t, "/etc/iptables/rules.v4") != changed {
 		t.Error("stale plan overwrote the file")
 	}
-	if _, err := e.fsys.Stat("/var/backups/lazypivpn/rules.v4.20261230-203000"); err == nil {
-		t.Error("backup written for stale plan")
+}
+
+func TestApply_StaleCCDGuard(t *testing.T) {
+	e := newEnv(t, nil)
+	e.snapshot(t)
+	p, err := e.svc.PlanRevoke("guest-tablet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowCommands(e, p)
+	e.fsys.WriteFile("/etc/openvpn/ccd/guest-tablet", []byte("ifconfig-push 10.8.0.6 255.255.255.0\n# edited\n"), 0o644)
+	calls := len(e.fake.Calls)
+	if done, err := e.svc.Apply(context.Background(), p); err == nil || done != 0 || len(e.fake.Calls) != calls {
+		t.Fatalf("done=%d err=%v", done, err)
+	}
+}
+
+func TestApply_RepairHooksGuarded(t *testing.T) {
+	e := newEnv(t, func(_ string, r map[string]sys.FakeResp) {
+		r["iptables -w -C FORWARD -i tun0 -j LAZYPIVPN"] = absent()
+	})
+	e.snapshot(t)
+	p, err := e.svc.PlanRepairHooks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.fsys.WriteFile("/etc/iptables/rules.v4", []byte(e.read(t, "/etc/iptables/rules.v4")+"# x\n"), 0o640)
+	if done, err := e.svc.Apply(context.Background(), p); err == nil || done != 0 {
+		t.Fatalf("done=%d err=%v", done, err)
+	}
+}
+
+func TestApply_LogFailureDoesNotStopPlan(t *testing.T) {
+	e := newEnv(t, nil)
+	p := addLimited(t, e)
+	// make the log path a directory so appends fail
+	if err := os.MkdirAll(filepath.Join(e.root, "var/log/lazypivpn.log"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	done, err := e.svc.Apply(context.Background(), p)
+	if done != len(p.Changes) || err == nil || !strings.Contains(err.Error(), "change log") {
+		t.Fatalf("done=%d/%d err=%v", done, len(p.Changes), err)
+	}
+	if !strings.Contains(e.read(t, "/etc/iptables/rules.v4"), "guest-2") {
+		t.Error("plan not completed")
 	}
 }
 
 func TestApply_TolerateExit1AndDelete(t *testing.T) {
 	e := newEnv(t, func(_ string, r map[string]sys.FakeResp) {
-		r["iptables -w -D FORWARD -s 1.2.3.4/32 -j DROP"] = sys.FakeResp{Err: &sys.ExitError{Code: 1}}
+		r["iptables -w -D FORWARD -s 1.2.3.4/32 -j DROP"] = sys.FakeResp{Out: []byte("iptables: Bad rule (does a matching rule exist in that chain?).\n"), Err: &sys.ExitError{Code: 1}}
 		r["iptables -w -D FORWARD -s 5.6.7.8/32 -j DROP"] = sys.FakeResp{Err: &sys.ExitError{Code: 2}}
+		r["iptables -w -D FORWARD -s 9.9.9.9/32 -j DROP"] = sys.FakeResp{Out: []byte("iptables: Resource temporarily unavailable.\n"), Err: &sys.ExitError{Code: 1}}
 	})
 	mk := func(spec string, tol bool) model.Plan {
 		return model.Plan{Title: "t", Changes: []model.Change{
@@ -121,6 +172,9 @@ func TestApply_TolerateExit1AndDelete(t *testing.T) {
 	}
 	if done, err := e.svc.Apply(context.Background(), mk("1.2.3.4/32", false)); err == nil || done != 0 {
 		t.Fatalf("not tolerated: done=%d err=%v", done, err)
+	}
+	if done, err := e.svc.Apply(context.Background(), mk("9.9.9.9/32", true)); err == nil || done != 0 {
+		t.Fatalf("other exit 1 must fail: done=%d err=%v", done, err)
 	}
 	if done, err := e.svc.Apply(context.Background(), mk("5.6.7.8/32", true)); err == nil || done != 0 {
 		t.Fatalf("exit 2 must fail: done=%d err=%v", done, err)

@@ -1,6 +1,9 @@
 package core
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -78,6 +81,9 @@ type firewall struct {
 // only if withHooks.
 func (s *Service) firewallPlan(st *state, entries map[string]entry, withHooks bool) (firewall, error) {
 	var fw firewall
+	if st.accessErr != nil {
+		return fw, fmt.Errorf("firewall block unreadable (%v): fix %s first", st.accessErr, rulesV4Path)
+	}
 	if st.hooksErr != nil {
 		return fw, fmt.Errorf("firewall state unknown (%v): refresh and retry", st.hooksErr)
 	}
@@ -103,11 +109,16 @@ func (s *Service) firewallPlan(st *state, entries map[string]entry, withHooks bo
 			return fw, err
 		}
 	}
+	// The limits above were read from st.rulesV4; PersistPlan reads the file
+	// again, so make sure both saw the same bytes.
 	old, err := s.fsys.ReadFile(rulesV4Path)
 	if err != nil {
 		return fw, fmt.Errorf("read %s: %w", rulesV4Path, err)
 	}
-	block, err := access.RenderBlock(s.cfg.Chain, s.inChain(), st.dev, rules, access.HasDockerUser(old))
+	if !bytes.Equal(old, st.rulesV4) {
+		return fw, fmt.Errorf("%s changed since the last refresh; refresh and retry", rulesV4Path)
+	}
+	block, err := access.RenderBlock(s.cfg.Chain, s.inChain(), st.dev, rules, access.HasDockerUser(st.rulesV4))
 	if err != nil {
 		return fw, err
 	}
@@ -121,6 +132,35 @@ func (fw firewall) all() []model.Change {
 	out = append(out, fw.live...)
 	out = append(out, fw.hooks...)
 	return append(out, fw.persist...)
+}
+
+func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+// newPlan assembles a plan and its guards: rules.v4 as the snapshot saw it
+// (for plans that touch the firewall) and every ccd file the plan writes or
+// deletes, as read now.
+func (s *Service) newPlan(st *state, title string, changes []model.Change, firewall bool) (model.Plan, error) {
+	p := model.Plan{Title: title, Changes: changes}
+	if firewall {
+		p.Guards = append(p.Guards, model.FileGuard{Path: rulesV4Path, SHA256: sum(st.rulesV4)})
+	}
+	seen := map[string]bool{}
+	for _, c := range changes {
+		if (c.Kind != "write" && c.Kind != "delete") || path.Dir(c.Path) != s.b.Paths().CCDDir || seen[c.Path] {
+			continue
+		}
+		seen[c.Path] = true
+		b, err := s.fsys.ReadFile(c.Path)
+		switch {
+		case err == nil:
+			p.Guards = append(p.Guards, model.FileGuard{Path: c.Path, SHA256: sum(b)})
+		case errors.Is(err, fs.ErrNotExist):
+			p.Guards = append(p.Guards, model.FileGuard{Path: c.Path, Absent: true})
+		default:
+			return model.Plan{}, fmt.Errorf("read %s: %w", c.Path, err)
+		}
+	}
+	return p, nil
 }
 
 func (s *Service) ccdPath(name string) string { return path.Join(s.b.Paths().CCDDir, name) }
@@ -164,7 +204,7 @@ func (s *Service) PlanAdd(name string, days int) (model.Plan, error) {
 	if err := checkDays(days); err != nil {
 		return model.Plan{}, err
 	}
-	return model.Plan{Title: "Add profile " + name, Changes: []model.Change{s.addChange(name, days)}}, nil
+	return model.Plan{Title: "Add profile " + name, Changes: []model.Change{s.addChange(name, days)}}, nil // nothing to guard
 }
 
 func (s *Service) PlanAddLimited(name string, days int, ip netip.Addr, targets []model.Target) (model.Plan, error) {
@@ -209,7 +249,7 @@ func (s *Service) PlanAddLimited(name string, days int, ip netip.Addr, targets [
 		{Kind: "write", Path: s.ccdPath(name), Content: string(ccd.Render()), Perm: 0o644,
 			Summary: fmt.Sprintf("Set VPN IP %s and split tunnel to the allowed targets in %s", vip, s.ccdPath(name))},
 	}
-	return model.Plan{Title: "Add limited profile " + name, Changes: append(changes, fw.all()...)}, nil
+	return s.newPlan(st, "Add limited profile "+name, append(changes, fw.all()...), true)
 }
 
 func (s *Service) PlanEditAccess(name string, a model.Access) (model.Plan, error) {
@@ -272,7 +312,7 @@ func (s *Service) PlanEditAccess(name string, a model.Access) (model.Plan, error
 	if err != nil {
 		return model.Plan{}, err
 	}
-	return model.Plan{Title: "Change access of " + name, Changes: append(changes, fw.all()...)}, nil
+	return s.newPlan(st, "Change access of "+name, append(changes, fw.all()...), true)
 }
 
 func (s *Service) PlanRevoke(name string) (model.Plan, error) {
@@ -285,6 +325,13 @@ func (s *Service) PlanRevoke(name string) (model.Plan, error) {
 		return model.Plan{}, err
 	}
 	changes := []model.Change{{Kind: "command", Args: s.b.RevokeCommand(name), Summary: "Revoke profile " + name + " with pivpn"}}
+	if p.Session != nil {
+		// The CRL is only checked on new TLS handshakes: restart so the revoked,
+		// still-connected device is dropped (and its rules can go).
+		unit := s.b.Paths().Unit
+		changes = append(changes, model.Change{Kind: "command", Args: []string{"systemctl", "restart", unit},
+			Summary: "Restart " + unit + " so the revoked device is disconnected (all clients reconnect briefly)"})
+	}
 	if _, err := s.fsys.Stat(s.ccdPath(name)); err == nil {
 		changes = append(changes, model.Change{Kind: "delete", Path: s.ccdPath(name), Summary: "Delete " + s.ccdPath(name)})
 	}
@@ -300,7 +347,7 @@ func (s *Service) PlanRevoke(name string) (model.Plan, error) {
 	if p.OvpnPath != "" {
 		changes = append(changes, model.Change{Kind: "delete", Path: p.OvpnPath, Summary: "Delete " + p.OvpnPath})
 	}
-	return model.Plan{Title: "Revoke profile " + name, Changes: changes}, nil
+	return s.newPlan(st, "Revoke profile "+name, changes, p.Access.Limited)
 }
 
 func (s *Service) PlanRemoveOvpn(name string) (model.Plan, error) {
@@ -332,6 +379,9 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 	if st.hooksErr != nil {
 		return model.Plan{}, fmt.Errorf("firewall state unknown (%v): refresh and retry", st.hooksErr)
 	}
+	if st.accessErr != nil {
+		return model.Plan{}, fmt.Errorf("firewall block unreadable (%v): fix %s first", st.accessErr, rulesV4Path)
+	}
 	if len(missingHooks(st.hooks)) == 0 {
 		return model.Plan{}, errors.New("all firewall hooks are present")
 	}
@@ -340,7 +390,7 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 		return model.Plan{}, err
 	}
 	// no rules.v4 change: the persisted block is already what we load
-	return model.Plan{Title: "Re-apply firewall", Changes: append(fw.live, fw.hooks...)}, nil
+	return s.newPlan(st, "Re-apply firewall", append(fw.live, fw.hooks...), true)
 }
 
 // PlanTakeover converts a client's hand-written rules into lazypivpn access.
@@ -362,10 +412,10 @@ func (s *Service) PlanTakeover(c access.Candidate) (model.Plan, error) {
 	if p.Access.Limited {
 		return model.Plan{}, fmt.Errorf("%s is already managed by lazypivpn", c.Name)
 	}
-	oldRules, err := s.fsys.ReadFile(rulesV4Path)
-	if err != nil {
-		return model.Plan{}, fmt.Errorf("read %s: %w", rulesV4Path, err)
+	if st.accessErr != nil {
+		return model.Plan{}, fmt.Errorf("firewall block unreadable (%v): fix %s first", st.accessErr, rulesV4Path)
 	}
+	oldRules := st.rulesV4 // what the limits were read from
 	tk, err := access.TakeoverPlan(c, s.fsys, s.b.Paths().CCDDir, s.cfg.BackupDir, oldRules, s.now())
 	if err != nil {
 		return model.Plan{}, err
@@ -377,8 +427,9 @@ func (s *Service) PlanTakeover(c access.Candidate) (model.Plan, error) {
 		return model.Plan{}, err
 	}
 	// PersistPlan read rules.v4 itself: it must be what the takeover was computed from.
-	if len(fw.persist) == 0 || fw.persist[0].Content != string(oldRules) {
-		return model.Plan{}, errors.New("rules.v4 changed while planning; retry")
+	if len(fw.persist) != 3 || fw.persist[0].Kind != "write" || fw.persist[1].Kind != "command" || fw.persist[2].Path != rulesV4Path ||
+		fw.persist[0].Content != string(oldRules) {
+		return model.Plan{}, errors.New("unexpected persist plan or rules.v4 changed while planning; retry")
 	}
 	// The persisted file is the takeover's rules.v4 (old rules removed) with the block replaced.
 	updated, err := access.ReplaceBlock(tk.NewRulesV4, fw.block)
@@ -396,5 +447,5 @@ func (s *Service) PlanTakeover(c access.Candidate) (model.Plan, error) {
 	changes = append(changes, tk.Removals...)
 	changes = append(changes, tk.CCD)
 	changes = append(changes, fw.persist...)
-	return model.Plan{Title: "Take over hand-written rules of " + c.Name, Changes: changes}, nil
+	return s.newPlan(st, "Take over hand-written rules of "+c.Name, changes, true)
 }

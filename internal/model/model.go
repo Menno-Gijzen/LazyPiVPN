@@ -70,7 +70,17 @@ type Change struct {
 	TolerateExit1 bool
 }
 
+// FileGuard is a precondition on a file: Apply refuses to run the plan, before
+// its first change, if the file no longer matches what the planner saw.
+type FileGuard struct {
+	Path   string
+	SHA256 string // hex digest of the content seen at plan time
+	Absent bool   // the file did not exist at plan time
+}
+
 type Plan struct {
 	Title   string
 	Changes []Change
+	// Guards are checked by Apply before any change runs.
+	Guards []FileGuard
 }

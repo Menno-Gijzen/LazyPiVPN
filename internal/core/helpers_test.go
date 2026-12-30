@@ -74,6 +74,7 @@ type env struct {
 	fake *sys.FakeRunner
 	root string
 	fsys sys.FS
+	now  time.Time // injected clock; assign to advance
 }
 
 func newEnv(t *testing.T, mutate func(root string, resp map[string]sys.FakeResp)) *env {
@@ -93,7 +94,9 @@ func newEnv(t *testing.T, mutate func(root string, resp map[string]sys.FakeResp)
 		t.Fatal(err)
 	}
 	fake := &sys.FakeRunner{Responses: resp}
-	return &env{svc: New(cfg, b, fsys, fake, func() time.Time { return testNow }), fake: fake, root: root, fsys: fsys}
+	e := &env{fake: fake, root: root, fsys: fsys, now: testNow}
+	e.svc = New(cfg, b, fsys, fake, func() time.Time { return e.now })
+	return e
 }
 
 func (e *env) snapshot(t *testing.T) Snapshot {

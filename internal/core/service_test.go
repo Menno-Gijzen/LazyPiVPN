@@ -1,9 +1,11 @@
 package core
 
 import (
+	"context"
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"lazypivpn/internal/sys"
 )
@@ -143,5 +145,53 @@ func TestSnapshot_MissingHooksReported(t *testing.T) {
 	}
 	if !strings.Contains(summaries(p), "FORWARD") || !strings.Contains(summaries(p), "DOCKER-USER") || strings.Contains(summaries(p), "INPUT") {
 		t.Fatalf("repair plan:\n%s", summaries(p))
+	}
+}
+
+func journalCount(e *env, prefix string) int {
+	n := 0
+	for _, c := range e.fake.Calls {
+		if c[0] == "journalctl" && strings.HasPrefix(strings.Join(c, " "), prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestSnapshot_JournalCachedAndIncremental(t *testing.T) {
+	e := newEnv(t, nil)
+	s1 := e.snapshot(t)
+	if journalCount(e, journalCmd) != 1 {
+		t.Fatal("first snapshot must read the full journal")
+	}
+	// newest cached event: 2026-12-28T11:00:00+01:00
+	newest := time.Date(2026, 12, 28, 11, 0, 0, 0, time.FixedZone("", 3600)).Local().Format("2006-01-02 15:04:05")
+	incr := "journalctl -u openvpn@server -o short-iso --no-pager --since " + newest
+	e.fake.Responses[incr] = sys.FakeResp{Out: []byte(
+		"2026-12-28T11:00:00+01:00 host ovpn-server[1012]: 198.51.100.9:39835 [bob-laptop] Inactivity timeout (--ping-restart), restarting\n" +
+			"2026-12-30T21:00:00+01:00 host ovpn-server[1012]: 198.51.100.7:6256 [alice-phone] Peer Connection Initiated with [AF_INET]198.51.100.7:6256\n")}
+	e.now = testNow.Add(5 * time.Second)
+	s2 := e.snapshot(t)
+	if len(e.fake.Calls) == 0 || journalCount(e, "journalctl") != 1 {
+		t.Fatalf("journal re-read within 60s: %d", journalCount(e, "journalctl"))
+	}
+	if len(s2.Log) != len(s1.Log) {
+		t.Error("cached log differs")
+	}
+	e.now = testNow.Add(61 * time.Second)
+	s3 := e.snapshot(t)
+	if journalCount(e, incr) != 1 || journalCount(e, "journalctl") != 2 {
+		t.Fatalf("want one incremental read, calls: %v", e.fake.Calls)
+	}
+	if len(s3.Log) != len(s1.Log)+1 {
+		t.Errorf("merge+dedupe: %d events, want %d", len(s3.Log), len(s1.Log)+1)
+	}
+	// force bypasses the TTL
+	e.now = testNow.Add(62 * time.Second)
+	if _, err := e.svc.SnapshotForce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if journalCount(e, "journalctl") != 3 {
+		t.Error("force did not re-read the journal")
 	}
 }

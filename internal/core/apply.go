@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,10 @@ const keepBackups = 20
 // rules.v4 differs when that change is reached, the plan is stale and Apply
 // aborts before anything touches rules.v4.
 func (s *Service) Apply(ctx context.Context, p model.Plan) (done int, err error) {
+	if err := s.checkGuards(p.Guards); err != nil {
+		return 0, err
+	}
+	var logErr error
 	for i, c := range p.Changes {
 		if err := ctx.Err(); err != nil {
 			return i, err
@@ -29,12 +34,32 @@ func (s *Service) Apply(ctx context.Context, p model.Plan) (done int, err error)
 			return i, fmt.Errorf("%s: %w", c.Summary, err)
 		}
 		done = i + 1
-		if err := s.logChange(p.Title, c); err != nil {
-			return done, fmt.Errorf("applied %q but writing the change log failed: %w", c.Summary, err)
+		// a failing log must not leave the plan half applied: finish, then report
+		if err := s.logChange(p.Title, c); err != nil && logErr == nil {
+			logErr = fmt.Errorf("plan applied but writing the change log failed (first at %q): %w", c.Summary, err)
 		}
 	}
 	s.pruneBackups()
-	return done, nil
+	return done, logErr
+}
+
+// checkGuards verifies, before anything runs, that the files the plan was
+// built from are unchanged.
+func (s *Service) checkGuards(gs []model.FileGuard) error {
+	for _, g := range gs {
+		b, err := s.fsys.ReadFile(g.Path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if !g.Absent {
+				return fmt.Errorf("%s changed since the plan was made (it is gone); nothing was run, refresh and plan again", g.Path)
+			}
+		case err != nil:
+			return fmt.Errorf("check %s: %w", g.Path, err)
+		case g.Absent || sum(b) != g.SHA256:
+			return fmt.Errorf("%s changed since the plan was made; nothing was run, refresh and plan again", g.Path)
+		}
+	}
+	return nil
 }
 
 func (s *Service) isRulesBackup(c model.Change) bool {
@@ -67,16 +92,22 @@ func (s *Service) applyOne(ctx context.Context, c model.Change) error {
 		if len(c.Args) == 0 {
 			return errors.New("empty command")
 		}
+		var out []byte
 		var err error
 		if c.Content != "" {
-			_, err = s.r.RunStdin(ctx, c.Content, c.Args[0], c.Args[1:]...)
+			out, err = s.r.RunStdin(ctx, c.Content, c.Args[0], c.Args[1:]...)
 		} else {
-			_, err = s.r.Run(ctx, c.Args[0], c.Args[1:]...)
+			out, err = s.r.Run(ctx, c.Args[0], c.Args[1:]...)
 		}
 		if err != nil && c.TolerateExit1 {
-			if code, ok := sys.ExitCode(err); ok && code == 1 {
+			// iptables -D of a rule that is already gone: exit 1 with these messages
+			if code, ok := sys.ExitCode(err); ok && code == 1 &&
+				(bytes.Contains(out, []byte("does not exist")) || bytes.Contains(out, []byte("Bad rule"))) {
 				return nil
 			}
+		}
+		if err != nil && len(bytes.TrimSpace(out)) > 0 {
+			return fmt.Errorf("%w: %s", err, oneLine(strings.TrimSpace(string(out))))
 		}
 		return err
 	}
@@ -98,7 +129,7 @@ func (s *Service) logChange(title string, c model.Change) error {
 	return s.fsys.WriteFile(s.cfg.ChangeLog, append(old, line...), 0o640)
 }
 
-// pruneBackups keeps the newest keepBackups of the files this tool creates in
+// pruneBackups keeps the newest keepBackups of each kind of file this tool creates in
 // the backup dir (rules.v4.* and ccd-*). Foreign files are never touched,
 // whatever directory the user configured. Best effort: the plan succeeded.
 func (s *Service) pruneBackups() {
@@ -110,25 +141,34 @@ func (s *Service) pruneBackups() {
 		name string
 		mt   int64
 	}
-	var files []bf
+	byKind := map[string][]bf{}
 	for _, e := range ents {
 		n := e.Name()
-		if e.IsDir() || !(strings.HasPrefix(n, "rules.v4.") || strings.HasPrefix(n, "ccd-")) {
+		kind := ""
+		switch {
+		case strings.HasPrefix(n, "rules.v4."):
+			kind = "rules"
+		case strings.HasPrefix(n, "ccd-"):
+			kind = "ccd"
+		}
+		if e.IsDir() || kind == "" {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		files = append(files, bf{n, info.ModTime().UnixNano()})
+		byKind[kind] = append(byKind[kind], bf{n, info.ModTime().UnixNano()})
 	}
-	sort.Slice(files, func(i, j int) bool {
-		if files[i].mt != files[j].mt {
-			return files[i].mt > files[j].mt
+	for _, files := range byKind {
+		sort.Slice(files, func(i, j int) bool {
+			if files[i].mt != files[j].mt {
+				return files[i].mt > files[j].mt
+			}
+			return files[i].name > files[j].name
+		})
+		for _, f := range files[min(keepBackups, len(files)):] {
+			s.fsys.Remove(path.Join(s.cfg.BackupDir, f.name))
 		}
-		return files[i].name > files[j].name
-	})
-	for _, f := range files[min(keepBackups, len(files)):] {
-		s.fsys.Remove(path.Join(s.cfg.BackupDir, f.name))
 	}
 }

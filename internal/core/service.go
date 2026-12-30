@@ -52,6 +52,10 @@ type state struct {
 	piAddrs  []netip.Addr
 	hooks    access.Hooks
 	hooksErr error
+	// rulesV4 is the file the access limits were read from; accessErr is set
+	// when it could not be read or parsed (limits unknown: firewall plans refuse).
+	rulesV4   []byte
+	accessErr error
 }
 
 // Service builds plans and applies them.
@@ -64,7 +68,16 @@ type Service struct {
 
 	mu   sync.Mutex
 	last *state
+
+	// journal cache (guarded by jmu)
+	jmu      sync.Mutex
+	jEvents  []model.LogEvent
+	jFetched time.Time
+	jHave    bool
+	jErr     error
 }
+
+const journalTTL = 60 * time.Second
 
 func New(cfg config.Config, b backend.Backend, fsys sys.FS, r sys.Runner, now func() time.Time) *Service {
 	return &Service{cfg: cfg, b: b, fsys: fsys, r: r, now: now}
@@ -101,7 +114,69 @@ func firewallDev(dev string) string {
 	return dev
 }
 
-func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
+// Snapshot reads the current state. The journal is re-read at most every
+// journalTTL (incrementally); use SnapshotForce to bypass that.
+func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) { return s.snapshot(ctx, false) }
+
+// SnapshotForce is Snapshot but always re-reads the journal.
+func (s *Service) SnapshotForce(ctx context.Context) (Snapshot, error) { return s.snapshot(ctx, true) }
+
+// journal returns the cached events, refreshing them when stale or forced.
+func (s *Service) journal(ctx context.Context, force bool) ([]model.LogEvent, error) {
+	s.jmu.Lock()
+	defer s.jmu.Unlock()
+	now := s.now()
+	if s.jHave && !force && now.Sub(s.jFetched) < journalTTL {
+		return s.jEvents, s.jErr
+	}
+	args := []string{"-u", s.b.Paths().Unit, "-o", "short-iso", "--no-pager", "--since", journalDays}
+	incremental := s.jHave && s.jErr == nil && len(s.jEvents) > 0
+	if incremental {
+		var newest time.Time
+		for _, e := range s.jEvents {
+			if e.Time.After(newest) {
+				newest = e.Time
+			}
+		}
+		args[len(args)-1] = newest.Local().Format("2006-01-02 15:04:05")
+	}
+	out, err := s.r.Run(ctx, "journalctl", args...)
+	s.jFetched = now
+	if err != nil {
+		s.jErr = err
+		if !incremental {
+			s.jEvents, s.jHave = nil, true
+		}
+		return s.jEvents, err
+	}
+	s.jErr = nil
+	fresh := openvpn.ParseJournal(out)
+	if !incremental {
+		s.jEvents = fresh
+	} else {
+		seen := map[model.LogEvent]bool{}
+		for _, e := range s.jEvents {
+			seen[e] = true
+		}
+		for _, e := range fresh {
+			if !seen[e] {
+				s.jEvents = append(s.jEvents, e)
+				seen[e] = true
+			}
+		}
+	}
+	cut := now.AddDate(0, 0, -180)
+	kept := s.jEvents[:0:0]
+	for _, e := range s.jEvents {
+		if !e.Time.Before(cut) {
+			kept = append(kept, e)
+		}
+	}
+	s.jEvents, s.jHave = kept, true
+	return s.jEvents, nil
+}
+
+func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 	var snap Snapshot
 	warn := func(f string, a ...any) { snap.Warnings = append(snap.Warnings, fmt.Sprintf(f, a...)) }
 	paths := s.b.Paths()
@@ -134,11 +209,14 @@ func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 	rulesV4, rerr := s.fsys.ReadFile(rulesV4Path)
 	var accessByName map[string]model.Access
 	if rerr != nil {
+		st.accessErr = fmt.Errorf("cannot read %s: %w", rulesV4Path, rerr)
 		warn("cannot read %s: %v (access limits unknown)", rulesV4Path, rerr)
 	} else if accessByName, err = access.ParseBlock(rulesV4, s.cfg.Chain, s.inChain()); err != nil {
-		warn("cannot parse the lazypivpn block in %s: %v (access limits unknown)", rulesV4Path, err)
+		st.accessErr = fmt.Errorf("cannot parse the lazypivpn block in %s: %w", rulesV4Path, err)
+		warn("cannot parse the lazypivpn block in %s: %v (access limits unknown; firewall changes are blocked until it is fixed)", rulesV4Path, err)
 		accessByName = nil
 	}
+	st.rulesV4 = rulesV4
 
 	// profiles: PKI certs, a valid (non-revoked) entry wins over a revoked duplicate
 	byName := map[string]*model.Profile{}
@@ -162,14 +240,11 @@ func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 		sessByName[se.Name] = se
 	}
 
-	var journal []model.LogEvent
-	jout, jerr := s.r.Run(ctx, "journalctl", "-u", paths.Unit, "-o", "short-iso", "--no-pager", "--since", journalDays)
+	journal, jerr := s.journal(ctx, force)
 	if jerr != nil {
-		warn("journal unavailable (%v): last-seen times unknown", jerr)
-	} else {
-		journal = openvpn.ParseJournal(jout)
+		warn("journal unavailable (%v): last-seen times may be unknown or stale", jerr)
 	}
-	snap.Log, snap.OldestLog = journal, openvpn.OldestEvent(journal)
+	snap.Log, snap.OldestLog = append([]model.LogEvent(nil), journal...), openvpn.OldestEvent(journal)
 
 	clients := map[string]netip.Addr{}
 	for _, n := range names {

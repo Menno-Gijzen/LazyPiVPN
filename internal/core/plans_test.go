@@ -1,6 +1,7 @@
 package core
 
 import (
+	"lazypivpn/internal/sys"
 	"net/netip"
 	"strings"
 	"testing"
@@ -145,7 +146,8 @@ func TestPlanRevoke_RemovesRulesAndCCD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"command:pivpn", "delete:/etc/openvpn/ccd/alice-phone", "delete:/home/pi/ovpns/alice-phone.ovpn"}
+	// alice is connected: restart the server right after the revoke
+	want = []string{"command:pivpn", "command:systemctl", "delete:/etc/openvpn/ccd/alice-phone", "delete:/home/pi/ovpns/alice-phone.ovpn"}
 	if got := kinds(p); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("alice order:\n%s", strings.Join(got, "\n"))
 	}
@@ -273,5 +275,95 @@ func TestPlans_NeedSnapshot(t *testing.T) {
 	e := newEnv(t, nil)
 	if _, err := e.svc.PlanAdd("x", 30); err == nil {
 		t.Fatal("plan without snapshot")
+	}
+}
+
+func TestPlanRevoke_RestartOnlyWithSession(t *testing.T) {
+	e := newEnv(t, nil)
+	s := e.snapshot(t)
+	_ = s
+	p, _ := e.svc.PlanRevoke("alice-phone")
+	c := p.Changes[1]
+	if strings.Join(c.Args, " ") != "systemctl restart openvpn@server" || !strings.Contains(c.Summary, "reconnect") {
+		t.Fatalf("restart change %+v", c)
+	}
+	// guest-tablet has no session: no restart
+	p, _ = e.svc.PlanRevoke("guest-tablet")
+	for _, c := range p.Changes {
+		if c.Args != nil && c.Args[0] == "systemctl" {
+			t.Fatal("restart without a session")
+		}
+	}
+	// the restart comes before ccd delete and firewall regeneration
+	e2 := newEnv(t, nil)
+	e2.snapshot(t)
+	st := e2.read(t, "/var/log/openvpn-status.log")
+	st = strings.ReplaceAll(st, "bob-laptop", "guest-tablet")
+	e2.fsys.WriteFile("/var/log/openvpn-status.log", []byte(st), 0o644)
+	e2.snapshot(t)
+	p, err := e2.svc.PlanRevoke("guest-tablet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := kinds(p)
+	if k[0] != "command:pivpn" || k[1] != "command:systemctl" || k[2] != "delete:/etc/openvpn/ccd/guest-tablet" || k[3] != "command:iptables-restore" {
+		t.Fatalf("order: %v", k)
+	}
+}
+
+func TestPlans_RefuseWhenBlockUnreadable(t *testing.T) {
+	e := newEnv(t, nil)
+	rules := strings.Replace(e.read(t, "/etc/iptables/rules.v4"), "-j DROP\n-A LAZYPIVPN-IN", "-j DROP\n-A LAZYPIVPN-IN", 1)
+	// corrupt one block line (unterminated quote)
+	rules = strings.Replace(rules, `--comment "lazypivpn:guest-tablet:nas"`, `--comment "lazypivpn:guest-tablet:nas`, 1)
+	e.fsys.WriteFile("/etc/iptables/rules.v4", []byte(rules), 0o640)
+	s := e.snapshot(t)
+	if len(s.Warnings) == 0 {
+		t.Fatal("no warning")
+	}
+	if _, err := e.svc.PlanAddLimited("g2", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Errorf("AddLimited: %v", err)
+	}
+	if _, err := e.svc.PlanEditAccess("alice-phone", model.Access{Limited: true, Targets: []model.Target{tgt("192.0.2.30", "")}}); err == nil {
+		t.Error("EditAccess accepted")
+	}
+	if _, err := e.svc.PlanRepairHooks(); err == nil {
+		t.Error("RepairHooks accepted")
+	}
+	// a plan that never touches the firewall still works
+	if _, err := e.svc.PlanAdd("plain", 30); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestPlans_RefuseWhenHookStateUnknown(t *testing.T) {
+	e := newEnv(t, func(_ string, r map[string]sys.FakeResp) {
+		r["iptables -w -S LAZYPIVPN"] = sys.FakeResp{Err: &sys.ExitError{Code: 4}}
+	})
+	e.snapshot(t)
+	if _, err := e.svc.PlanAddLimited("g2", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil {
+		t.Error("accepted with unknown hook state")
+	}
+}
+
+func TestPlans_CarryGuards(t *testing.T) {
+	e := newEnv(t, nil)
+	e.snapshot(t)
+	p, err := e.svc.PlanAddLimited("guest-2", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules, ccd bool
+	for _, g := range p.Guards {
+		rules = rules || (g.Path == "/etc/iptables/rules.v4" && !g.Absent && g.SHA256 != "")
+		ccd = ccd || (g.Path == "/etc/openvpn/ccd/guest-2" && g.Absent)
+	}
+	if !rules || !ccd {
+		t.Fatalf("guards %+v", p.Guards)
+	}
+	// rules.v4 changed between snapshot and plan: refuse
+	e.fsys.WriteFile("/etc/iptables/rules.v4", []byte(e.read(t, "/etc/iptables/rules.v4")+"# x\n"), 0o640)
+	if _, err := e.svc.PlanAddLimited("guest-3", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil {
+		t.Error("plan built from stale snapshot")
 	}
 }
