@@ -1,0 +1,23 @@
+.PHONY: test build pi deploy
+
+BIN := dist/lazypivpn-linux-arm64
+
+test:
+	go test ./... && go vet ./...
+
+build:
+	go build -o dist/lazypivpn ./cmd/lazypivpn
+
+pi:
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/lazypivpn
+
+# Copies the arm64 binary to the target named in .env (LAZYPIVPN_DEPLOY_TARGET=user@host).
+deploy: pi
+	@target=$$(sed -n 's/^LAZYPIVPN_DEPLOY_TARGET=//p' .env 2>/dev/null | tail -n1 | tr -d '\r "'); \
+	if [ -z "$$target" ]; then echo "LAZYPIVPN_DEPLOY_TARGET is not set in .env" >&2; exit 1; fi; \
+	case "$$target" in -*) echo "invalid deploy target (starts with '-')" >&2; exit 1;; esac; \
+	if ! printf '%s' "$$target" | grep -Eq '^[A-Za-z0-9._-]+@[A-Za-z0-9.:_-]+$$'; then \
+		echo "invalid deploy target: must look like user@host" >&2; exit 1; fi; \
+	scp -- $(BIN) "$$target:/tmp/lazypivpn" && \
+	echo "Copied. On the server run:" && \
+	echo "  sudo install -m 0755 /tmp/lazypivpn /usr/local/bin/lazypivpn"
