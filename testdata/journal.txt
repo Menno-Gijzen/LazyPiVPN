@@ -1,0 +1,6 @@
+2026-12-28T09:33:54+01:00 host ovpn-server[1012]: 198.51.100.7:6256 [alice-phone] Peer Connection Initiated with [AF_INET]198.51.100.7:6256
+2026-12-28T09:33:54+01:00 host ovpn-server[1012]: alice-phone/198.51.100.7:6256 MULTI: primary virtual IP for alice-phone/198.51.100.7:6256: 10.8.0.3
+2026-12-28T09:40:10+01:00 host ovpn-server[1012]: 198.51.100.9:21120 Control Channel: TLSv1.3, cipher TLSv1.3 TLS_AES_256_GCM_SHA384, peer certificate: 256 bits EC
+2026-12-28T10:15:02+01:00 host ovpn-server[1012]: bob-laptop/198.51.100.9:39835 SIGTERM[soft,delayed-exit] received, client-instance exiting
+2026-12-28T10:20:00+01:00 host ovpn-server[1012]: bob-laptop/198.51.100.9:39835 SIGUSR1[soft,ping-restart] received, client-instance restart
+2026-12-28T11:00:00+01:00 host ovpn-server[1012]: 198.51.100.9:39835 [bob-laptop] Inactivity timeout (--ping-restart), restarting
