@@ -138,3 +138,52 @@ func TestRulesFor_RejectsBadInput(t *testing.T) {
 		t.Error("invalid client ip accepted")
 	}
 }
+
+func TestRulesFor_PiTargetAlsoAcceptsDockerDNAT(t *testing.T) {
+	pi := []netip.Addr{ip("192.0.2.10")}
+	a := model.Access{Limited: true, Targets: []model.Target{
+		{IP: ip("192.0.2.10"), Proto: "tcp", Ports: []uint16{80, 443}, Label: "web"},
+		{IP: ip("192.0.2.10")},
+	}}
+	rules, err := RulesFor("C", "C-IN", "alice-phone", ip("10.8.0.2"), a, pi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fwd []string
+	for _, r := range rules {
+		if r.Chain == "C" {
+			fwd = append(fwd, join(r))
+		}
+	}
+	want := []string{
+		"C -s 10.8.0.2/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+		"C -s 10.8.0.2/32 -p tcp -m conntrack --ctorigdst 192.0.2.10/32 --ctorigdstport 80 -m comment --comment lazypivpn:alice-phone:web -j ACCEPT",
+		"C -s 10.8.0.2/32 -p tcp -m conntrack --ctorigdst 192.0.2.10/32 --ctorigdstport 443 -m comment --comment lazypivpn:alice-phone:web -j ACCEPT",
+		"C -s 10.8.0.2/32 -m conntrack --ctorigdst 192.0.2.10/32 -m comment --comment lazypivpn:alice-phone -j ACCEPT",
+		"C -s 10.8.0.2/32 -m comment --comment lazypivpn:alice-phone -j DROP",
+	}
+	if strings.Join(fwd, "\n") != strings.Join(want, "\n") {
+		t.Errorf("fwd:\n%s\nwant:\n%s", strings.Join(fwd, "\n"), strings.Join(want, "\n"))
+	}
+	// non-Pi targets get no ctorigdst rules
+	rules, _ = RulesFor("C", "C-IN", "alice-phone", ip("10.8.0.2"), limitedAccess(), pi)
+	for _, r := range rules {
+		if strings.Contains(join(r), "ctorigdst") {
+			t.Errorf("unexpected: %s", join(r))
+		}
+	}
+}
+
+func TestRulesFor_NameLengthAndChains(t *testing.T) {
+	if _, err := RulesFor("C", "C-IN", strings.Repeat("a", 64), ip("10.8.0.2"), limitedAccess(), nil); err != nil {
+		t.Errorf("64 chars rejected: %v", err)
+	}
+	if _, err := RulesFor("C", "C-IN", strings.Repeat("a", 65), ip("10.8.0.2"), limitedAccess(), nil); err == nil {
+		t.Error("65 chars accepted")
+	}
+	for _, c := range [][2]string{{"-F", "C-IN"}, {"C", "-X"}, {"", "C-IN"}, {"a b", "C-IN"}} {
+		if _, err := RulesFor(c[0], c[1], "ok", ip("10.8.0.2"), limitedAccess(), nil); err == nil {
+			t.Errorf("chains %v accepted", c)
+		}
+	}
+}

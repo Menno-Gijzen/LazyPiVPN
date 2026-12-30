@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"lazypivpn/internal/model"
 )
@@ -16,27 +18,124 @@ const (
 	endMarker   = "# END lazypivpn"
 )
 
-// RenderBlock renders the marked rules.v4 block (iptables-save syntax).
-func RenderBlock(chain, inChain, dev string, rules []Rule) string {
+// safeToken reports whether s can be written to iptables-restore input as a
+// single unquoted token.
+func safeToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '"' || r == '\'' || r == '`' || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// safeComment reports whether s can be written inside double quotes.
+func safeComment(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '"' || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// renderRule renders "-A <chain> <spec...>", quoting the comment value. It
+// only accepts rules in the tool's own chains and with safe tokens.
+func renderRule(r Rule, chain, inChain string) (string, error) {
+	if r.Chain != chain && r.Chain != inChain {
+		return "", fmt.Errorf("rule targets chain %q, not an own chain", r.Chain)
+	}
+	if len(r.Spec) == 0 {
+		return "", errors.New("empty rule spec")
+	}
+	var b strings.Builder
+	b.WriteString("-A " + r.Chain)
+	for i, tok := range r.Spec {
+		b.WriteByte(' ')
+		if i > 0 && r.Spec[i-1] == "--comment" {
+			if !safeComment(tok) {
+				return "", fmt.Errorf("unsafe comment %q", tok)
+			}
+			b.WriteString(`"` + tok + `"`)
+			continue
+		}
+		if !safeToken(tok) {
+			return "", fmt.Errorf("unsafe rule token %q", tok)
+		}
+		b.WriteString(tok)
+	}
+	if r.Spec[len(r.Spec)-1] == "--comment" {
+		return "", errors.New("--comment without a value")
+	}
+	return b.String(), nil
+}
+
+// RenderBlock renders the marked rules.v4 block (iptables-save syntax). With
+// dockerUser it also hooks DOCKER-USER (the caller sets it when rules.v4
+// declares that chain, see HasDockerUser): after a reboot dockerd puts its
+// FORWARD jumps above ours, so only a DOCKER-USER jump keeps limited clients
+// away from published container ports.
+func RenderBlock(chain, inChain, dev string, rules []Rule, dockerUser bool) (string, error) {
+	if err := checkChains(chain, inChain); err != nil {
+		return "", err
+	}
+	if !validIdent(dev) {
+		return "", fmt.Errorf("invalid interface name %q", dev)
+	}
 	var b strings.Builder
 	b.WriteString(beginMarker + "\n")
 	fmt.Fprintf(&b, ":%s - [0:0]\n:%s - [0:0]\n", chain, inChain)
 	fmt.Fprintf(&b, "-I FORWARD 1 -i %s -j %s\n", dev, chain)
+	if dockerUser {
+		fmt.Fprintf(&b, "-I DOCKER-USER 1 -i %s -j %s\n", dev, chain)
+	}
 	fmt.Fprintf(&b, "-I INPUT 1 -i %s -j %s\n", dev, inChain)
 	for _, r := range rules {
-		b.WriteString("-A " + r.Chain)
-		for i, s := range r.Spec {
-			b.WriteByte(' ')
-			if i > 0 && r.Spec[i-1] == "--comment" {
-				b.WriteString(`"` + s + `"`)
-			} else {
-				b.WriteString(s)
-			}
+		line, err := renderRule(r, chain, inChain)
+		if err != nil {
+			return "", err
 		}
-		b.WriteByte('\n')
+		b.WriteString(line + "\n")
 	}
 	b.WriteString(endMarker + "\n")
-	return b.String()
+	return b.String(), nil
+}
+
+// HasDockerUser reports whether rules.v4 declares a DOCKER-USER chain in its
+// *filter table.
+func HasDockerUser(rulesV4 []byte) bool {
+	inFilter := false
+	for _, l := range strings.Split(string(rulesV4), "\n") {
+		l = strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(l, "*"):
+			inFilter = l == "*filter"
+		case inFilter && strings.HasPrefix(l, ":DOCKER-USER "):
+			return true
+		}
+	}
+	return false
+}
+
+func sortTargets(ts []model.Target) {
+	sort.SliceStable(ts, func(i, j int) bool {
+		a, b := ts[i], ts[j]
+		if c := a.IP.Compare(b.IP); c != 0 {
+			return c < 0
+		}
+		if a.Proto != b.Proto {
+			return a.Proto < b.Proto
+		}
+		for k := 0; k < len(a.Ports) && k < len(b.Ports); k++ {
+			if a.Ports[k] != b.Ports[k] {
+				return a.Ports[k] < b.Ports[k]
+			}
+		}
+		return len(a.Ports) < len(b.Ports)
+	})
 }
 
 // tokenize splits an iptables-save line, honouring double quotes.
@@ -90,9 +189,11 @@ func blockRange(lines []string) (start, end int, err error) {
 	return start, end, nil
 }
 
-// ParseBlock rebuilds each client's Access from the block's comments.
-// chain is the forward chain; the input chain is chain+"-IN".
-func ParseBlock(rulesV4 []byte, chain string) (map[string]model.Access, error) {
+// ParseBlock rebuilds each client's Access from the block's comments. Targets
+// come from the ACCEPT rules with a destination (-d); the forward-chain
+// --ctorigdst rules RulesFor derives from Pi targets are skipped. Targets are
+// returned in canonical order (IP, proto, ports) and validated.
+func ParseBlock(rulesV4 []byte, chain, inChain string) (map[string]model.Access, error) {
 	out := map[string]model.Access{}
 	lines := strings.Split(string(rulesV4), "\n")
 	start, end, err := blockRange(lines)
@@ -104,12 +205,13 @@ func ParseBlock(rulesV4 []byte, chain string) (map[string]model.Access, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%q: %w", l, err)
 		}
-		if len(toks) < 2 || toks[0] != "-A" || (toks[1] != chain && toks[1] != chain+"-IN") {
+		if len(toks) < 2 || toks[0] != "-A" || (toks[1] != chain && toks[1] != inChain) {
 			continue
 		}
 		var cm, target string
 		var dst netip.Addr
 		var proto string
+		var derived bool
 		var ports []uint16
 		for i := 2; i < len(toks); i++ {
 			next := func() string {
@@ -132,6 +234,8 @@ func ParseBlock(rulesV4 []byte, chain string) (map[string]model.Access, error) {
 				dst = p.Addr()
 			case "-p":
 				proto = next()
+			case "--ctorigdst":
+				derived = true
 			case "--dports":
 				for _, s := range strings.Split(next(), ",") {
 					n, err := strconv.ParseUint(s, 10, 16)
@@ -142,7 +246,7 @@ func ParseBlock(rulesV4 []byte, chain string) (map[string]model.Access, error) {
 				}
 			}
 		}
-		if !strings.HasPrefix(cm, commentTag) {
+		if !strings.HasPrefix(cm, commentTag) || derived {
 			continue
 		}
 		name, label, _ := strings.Cut(strings.TrimPrefix(cm, commentTag), ":")
@@ -158,6 +262,18 @@ func ParseBlock(rulesV4 []byte, chain string) (map[string]model.Access, error) {
 				return nil, fmt.Errorf("ACCEPT without destination in %q", l)
 			}
 			a.Targets = append(a.Targets, model.Target{IP: dst, Proto: proto, Ports: ports, Label: label})
+		}
+		out[name] = a
+	}
+	for name, a := range out {
+		sortTargets(a.Targets)
+		for _, t := range a.Targets {
+			if err := ValidateTarget(t); err != nil {
+				return nil, fmt.Errorf("client %s: target %s: %w", name, t.IP, err)
+			}
+		}
+		if len(a.Targets) > 0 && !a.Limited {
+			return nil, fmt.Errorf("client %s has targets but no DROP rule", name)
 		}
 		out[name] = a
 	}
@@ -181,6 +297,9 @@ func ReplaceBlock(rulesV4 []byte, block string) ([]byte, error) {
 	}
 	var buf bytes.Buffer
 	if start >= 0 {
+		if tableAt(plain, start) != "*filter" || tableAt(plain, end) != "*filter" {
+			return nil, errors.New("lazypivpn block markers are outside the *filter table")
+		}
 		buf.WriteString(strings.Join(lines[:start], ""))
 		buf.WriteString(block)
 		buf.WriteString(strings.Join(lines[end+1:], ""))
@@ -201,4 +320,15 @@ func ReplaceBlock(rulesV4 []byte, block string) ([]byte, error) {
 		}
 	}
 	return nil, errors.New("rules.v4 has no *filter table with COMMIT")
+}
+
+// tableAt returns the "*table" line in effect at line i ("" before any).
+func tableAt(lines []string, i int) string {
+	t := ""
+	for _, l := range lines[:i] {
+		if strings.HasPrefix(l, "*") {
+			t = l
+		}
+	}
+	return t
 }

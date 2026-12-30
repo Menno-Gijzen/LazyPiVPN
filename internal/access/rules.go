@@ -14,6 +14,8 @@ import (
 
 const (
 	maxLabelLen = 32
+	maxNameLen  = 64
+	maxIdentLen = 28 // iptables chain name limit
 	maxPorts    = 15 // iptables multiport limit
 	commentTag  = "lazypivpn:"
 )
@@ -25,8 +27,39 @@ type Rule struct {
 	Spec  []string
 }
 
+// validIdent reports whether s is safe as an iptables chain or interface
+// name: it can never be read as an option (no leading '-') and has no
+// whitespace, quotes or other punctuation.
+func validIdent(s string) bool {
+	if s == "" || len(s) > maxIdentLen {
+		return false
+	}
+	for i, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case i > 0 && (r == '_' || r == '.' || r == '@' || r == '-'):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func checkChains(chain, inChain string) error {
+	if !validIdent(chain) {
+		return fmt.Errorf("invalid chain name %q", chain)
+	}
+	if !validIdent(inChain) {
+		return fmt.Errorf("invalid chain name %q", inChain)
+	}
+	if chain == inChain {
+		return errors.New("forward and input chains must differ")
+	}
+	return nil
+}
+
 func validName(s string) bool {
-	if s == "" {
+	if s == "" || len(s) > maxNameLen {
 		return false
 	}
 	for _, r := range s {
@@ -105,6 +138,9 @@ func RulesFor(chain, inChain, name string, ip netip.Addr, a model.Access, piAddr
 	if !a.Limited {
 		return nil, nil
 	}
+	if err := checkChains(chain, inChain); err != nil {
+		return nil, err
+	}
 	if !validName(name) {
 		return nil, fmt.Errorf("invalid client name %q", name)
 	}
@@ -136,11 +172,26 @@ func RulesFor(chain, inChain, name string, ip netip.Addr, a model.Access, piAddr
 			spec = append(spec, "-p", t.Proto, "-m", "multiport", "--dports", strings.Join(ports, ","))
 		}
 		spec = append(spec, "-m", "comment", "--comment", comment(name, t.Label), "-j", "ACCEPT")
-		c := chain
-		if isPi[t.IP] {
-			c = inChain
+		if !isPi[t.IP] {
+			rules = append(rules, Rule{Chain: chain, Spec: spec})
+			continue
 		}
-		rules = append(rules, Rule{Chain: c, Spec: spec})
+		rules = append(rules, Rule{Chain: inChain, Spec: spec})
+		// Docker DNAT: traffic to a published container port of the Pi is
+		// forwarded (not delivered locally) and its destination is already
+		// rewritten, so match on the original destination in the forward chain.
+		cm := []string{"-m", "comment", "--comment", comment(name, t.Label), "-j", "ACCEPT"}
+		orig := t.IP.String() + "/32"
+		if len(t.Ports) == 0 {
+			spec := []string{"-s", src, "-m", "conntrack", "--ctorigdst", orig}
+			rules = append(rules, Rule{Chain: chain, Spec: append(spec, cm...)})
+			continue
+		}
+		for _, p := range t.Ports {
+			spec := []string{"-s", src, "-p", t.Proto, "-m", "conntrack", "--ctorigdst", orig,
+				"--ctorigdstport", strconv.Itoa(int(p))}
+			rules = append(rules, Rule{Chain: chain, Spec: append(spec, cm...)})
+		}
 	}
 	drop := []string{"-s", src, "-m", "comment", "--comment", comment(name, ""), "-j", "DROP"}
 	rules = append(rules,

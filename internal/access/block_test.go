@@ -2,6 +2,7 @@ package access
 
 import (
 	"bytes"
+	"fmt"
 	"net/netip"
 	"os"
 	"reflect"
@@ -35,7 +36,22 @@ func buildBlock(t *testing.T) (string, map[string]model.Access) {
 		}
 		all = append(all, r...)
 	}
-	return RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", all), want
+	blk, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", all, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blk, canon(want)
+}
+
+// canon returns want with every client's targets in canonical order.
+func canon(m map[string]model.Access) map[string]model.Access {
+	out := map[string]model.Access{}
+	for n, a := range m {
+		a.Targets = append([]model.Target(nil), a.Targets...)
+		sortTargets(a.Targets)
+		out[n] = a
+	}
+	return out
 }
 
 func TestRenderBlock_Shape(t *testing.T) {
@@ -64,7 +80,7 @@ func TestBlock_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := ParseBlock(out, "LAZYPIVPN")
+	got, err := ParseBlock(out, "LAZYPIVPN", "LAZYPIVPN-IN")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,11 +113,15 @@ func TestBlock_RoundTrip(t *testing.T) {
 		t.Errorf("outside bytes changed")
 	}
 	// replacing with a different block keeps one block and the outside bytes
-	out3, err := ReplaceBlock(out, RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil))
+	empty, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, _ := ParseBlock(out3, "LAZYPIVPN")
+	out3, err := ReplaceBlock(out, empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := ParseBlock(out3, "LAZYPIVPN", "LAZYPIVPN-IN")
 	if len(m) != 0 || strings.Count(string(out3), "# BEGIN lazypivpn") != 1 {
 		t.Errorf("replace: %v", m)
 	}
@@ -121,12 +141,146 @@ func TestReplaceBlock_Errors(t *testing.T) {
 
 func TestParseBlock_NoBlockAndQuoting(t *testing.T) {
 	orig, _ := os.ReadFile("../../testdata/rules.v4")
-	m, err := ParseBlock(orig, "LAZYPIVPN")
+	m, err := ParseBlock(orig, "LAZYPIVPN", "LAZYPIVPN-IN")
 	if err != nil || len(m) != 0 {
 		t.Fatalf("m=%v err=%v", m, err)
 	}
 	bad := "*filter\n# BEGIN lazypivpn\n-A LAZYPIVPN -s 10.8.0.6/32 -m comment --comment \"lazypivpn:x -j DROP\n# END lazypivpn\nCOMMIT\n"
-	if _, err := ParseBlock([]byte(bad), "LAZYPIVPN"); err == nil {
+	if _, err := ParseBlock([]byte(bad), "LAZYPIVPN", "LAZYPIVPN-IN"); err == nil {
 		t.Error("unterminated quote accepted")
+	}
+}
+
+func TestRenderBlock_DockerUser(t *testing.T) {
+	without, _ := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, false)
+	if strings.Contains(without, "DOCKER-USER") {
+		t.Errorf("unexpected DOCKER-USER:\n%s", without)
+	}
+	with, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(with, "\n-I DOCKER-USER 1 -i tun0 -j LAZYPIVPN\n") {
+		t.Errorf("missing DOCKER-USER jump:\n%s", with)
+	}
+}
+
+func TestHasDockerUser(t *testing.T) {
+	orig, _ := os.ReadFile("../../testdata/rules.v4")
+	if !HasDockerUser(orig) {
+		t.Error("fixture declares :DOCKER-USER in *filter")
+	}
+	if HasDockerUser([]byte("*filter\n:INPUT DROP [0:0]\nCOMMIT\n")) {
+		t.Error("false positive")
+	}
+	if HasDockerUser([]byte("*nat\n:DOCKER-USER - [0:0]\nCOMMIT\n*filter\nCOMMIT\n")) {
+		t.Error("only *filter counts")
+	}
+}
+
+func TestRenderBlock_RejectsUnsafeTokens(t *testing.T) {
+	bad := []Rule{
+		{Chain: "LAZYPIVPN", Spec: []string{"-s", "10.8.0.2/32 -j ACCEPT", "-j", "DROP"}},
+		{Chain: "LAZYPIVPN", Spec: []string{"-s", "10.8.0.2/32\n-A INPUT", "-j", "DROP"}},
+		{Chain: "LAZYPIVPN", Spec: []string{"-s", `"x`, "-j", "DROP"}},
+		{Chain: "LAZYPIVPN", Spec: []string{"-m", "comment", "--comment", "a\"b", "-j", "DROP"}},
+		{Chain: "LAZYPIVPN", Spec: []string{"-m", "comment", "--comment", "a\nb", "-j", "DROP"}},
+		{Chain: "LAZYPIVPN", Spec: []string{"-m", "comment", "--comment"}},
+		{Chain: "INPUT", Spec: []string{"-j", "DROP"}}, // not an own chain
+		{Chain: "LAZYPIVPN", Spec: nil},
+	}
+	for i, r := range bad {
+		if _, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", []Rule{r}, false); err == nil {
+			t.Errorf("case %d accepted by RenderBlock", i)
+		}
+		if _, err := LivePlan("LAZYPIVPN", "LAZYPIVPN-IN", []Rule{r}); err == nil {
+			t.Errorf("case %d accepted by LivePlan", i)
+		}
+	}
+	ok := Rule{Chain: "LAZYPIVPN", Spec: []string{"-m", "comment", "--comment", "lazypivpn:x:two words", "-j", "DROP"}}
+	if _, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", []Rule{ok}, false); err != nil {
+		t.Errorf("spaces in comment rejected: %v", err)
+	}
+}
+
+func TestRenderBlock_RejectsUnsafeNames(t *testing.T) {
+	for _, c := range [][3]string{
+		{"-X", "LAZYPIVPN-IN", "tun0"},
+		{"LAZYPIVPN", "-F", "tun0"},
+		{"LAZYPIVPN", "LAZYPIVPN-IN", "-o"},
+		{"LAZYPIVPN", "LAZYPIVPN-IN", "tun0 -j ACCEPT"},
+		{"LAZYPIVPN", "LAZYPIVPN-IN", ""},
+		{"", "LAZYPIVPN-IN", "tun0"},
+	} {
+		if _, err := RenderBlock(c[0], c[1], c[2], nil, false); err == nil {
+			t.Errorf("%v accepted", c)
+		}
+	}
+}
+
+func TestParseBlock_CanonicalOrder(t *testing.T) {
+	blk := "*filter\n# BEGIN lazypivpn\n" +
+		"-A C -s 10.8.0.6/32 -d 192.0.2.30/32 -p udp -m multiport --dports 53 -m comment --comment lazypivpn:x -j ACCEPT\n" +
+		"-A C -s 10.8.0.6/32 -d 192.0.2.30/32 -p tcp -m multiport --dports 443 -m comment --comment lazypivpn:x -j ACCEPT\n" +
+		"-A C -s 10.8.0.6/32 -d 192.0.2.30/32 -p tcp -m multiport --dports 80 -m comment --comment lazypivpn:x -j ACCEPT\n" +
+		"-A C -s 10.8.0.6/32 -d 192.0.2.20/32 -m comment --comment lazypivpn:x -j ACCEPT\n" +
+		"-A C -s 10.8.0.6/32 -m comment --comment lazypivpn:x -j DROP\n" +
+		"# END lazypivpn\nCOMMIT\n"
+	m, err := ParseBlock([]byte(blk), "C", "C-IN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, tg := range m["x"].Targets {
+		got = append(got, tg.IP.String()+"/"+tg.Proto+"/"+strings.Trim(strings.Join(strings.Fields(strings.Trim(fmt.Sprint(tg.Ports), "[]")), ","), ","))
+	}
+	want := "192.0.2.20//,192.0.2.30/tcp/80,192.0.2.30/tcp/443,192.0.2.30/udp/53"
+	if strings.Join(got, ",") != want {
+		t.Errorf("order %v", got)
+	}
+}
+
+func TestParseBlock_CustomInChain(t *testing.T) {
+	blk := "*filter\n# BEGIN lazypivpn\n" +
+		"-A FW -s 10.8.0.6/32 -m comment --comment lazypivpn:x -j DROP\n" +
+		"-A MYIN -s 10.8.0.6/32 -d 192.0.2.10/32 -m comment --comment lazypivpn:x -j ACCEPT\n" +
+		"-A MYIN -s 10.8.0.6/32 -m comment --comment lazypivpn:x -j DROP\n" +
+		"# END lazypivpn\nCOMMIT\n"
+	m, err := ParseBlock([]byte(blk), "FW", "MYIN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m["x"].Targets) != 1 || !m["x"].Limited {
+		t.Errorf("got %+v", m)
+	}
+}
+
+func TestParseBlock_Validates(t *testing.T) {
+	wrap := func(lines ...string) []byte {
+		return []byte("*filter\n# BEGIN lazypivpn\n" + strings.Join(lines, "\n") + "\n# END lazypivpn\nCOMMIT\n")
+	}
+	drop := "-A C -s 10.8.0.6/32 -m comment --comment lazypivpn:x -j DROP"
+	cases := map[string][]byte{
+		"targets but no DROP": wrap("-A C -s 10.8.0.6/32 -d 192.0.2.20/32 -m comment --comment lazypivpn:x -j ACCEPT"),
+		"proto without ports": wrap("-A C -s 10.8.0.6/32 -d 192.0.2.20/32 -p tcp -m comment --comment lazypivpn:x -j ACCEPT", drop),
+		"multicast target":    wrap("-A C -s 10.8.0.6/32 -d 224.0.0.1/32 -m comment --comment lazypivpn:x -j ACCEPT", drop),
+		"bad label":           wrap("-A C -s 10.8.0.6/32 -d 192.0.2.20/32 -m comment --comment lazypivpn:x:a;b -j ACCEPT", drop),
+		"zero port":           wrap("-A C -s 10.8.0.6/32 -d 192.0.2.20/32 -p tcp -m multiport --dports 0 -m comment --comment lazypivpn:x -j ACCEPT", drop),
+	}
+	for n, b := range cases {
+		if _, err := ParseBlock(b, "C", "C-IN"); err == nil {
+			t.Errorf("%s accepted", n)
+		}
+	}
+	// a DROP-only (no targets) client is fine
+	if _, err := ParseBlock(wrap(drop), "C", "C-IN"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestReplaceBlock_MarkersOutsideFilter(t *testing.T) {
+	in := "*nat\n# BEGIN lazypivpn\n# END lazypivpn\nCOMMIT\n*filter\nCOMMIT\n"
+	if _, err := ReplaceBlock([]byte(in), "# BEGIN lazypivpn\n# END lazypivpn\n"); err == nil {
+		t.Error("block in *nat accepted")
 	}
 }

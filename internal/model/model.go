@@ -2,6 +2,7 @@
 package model
 
 import (
+	"io/fs"
 	"net/netip"
 	"time"
 )
@@ -61,6 +62,8 @@ type Change struct {
 	Path, Content string
 	Args          []string
 	Summary       string
+	// Perm is the file mode for "write" changes (0 = caller's default).
+	Perm fs.FileMode
 }
 
 type Plan struct {

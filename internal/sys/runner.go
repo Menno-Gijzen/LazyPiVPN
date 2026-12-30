@@ -2,14 +2,33 @@ package sys
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
 // Runner executes external commands.
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
+	// RunStdin is Run with stdin fed to the command.
+	RunStdin(ctx context.Context, stdin string, name string, args ...string) ([]byte, error)
+}
+
+// ExitError is a command that ran and exited non-zero. ExecRunner reports
+// *exec.ExitError for the same condition; fakes use this type. Use IsExit to
+// test for either.
+type ExitError struct{ Code int }
+
+func (e *ExitError) Error() string { return "exit status " + strconv.Itoa(e.Code) }
+
+// IsExit reports whether err means "the command ran and exited non-zero", as
+// opposed to failing to start (binary missing, context cancelled, ...).
+func IsExit(err error) bool {
+	var ee *exec.ExitError
+	var fe *ExitError
+	return errors.As(err, &ee) || errors.As(err, &fe)
 }
 
 // ExecRunner runs real commands, returning combined output.
@@ -19,6 +38,12 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
+func (ExecRunner) RunStdin(ctx context.Context, stdin string, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdin = strings.NewReader(stdin)
+	return cmd.CombinedOutput()
+}
+
 // FakeResp is a canned response for FakeRunner.
 type FakeResp struct {
 	Out []byte
@@ -26,15 +51,22 @@ type FakeResp struct {
 }
 
 // FakeRunner returns canned responses keyed by the space-joined command line
-// and records every call. Unknown commands return an error.
+// and records every call. Unknown commands return an error. Stdins is
+// parallel to Calls ("" for calls without stdin); stdin is not part of the key.
 type FakeRunner struct {
 	Responses map[string]FakeResp
 	Calls     [][]string
+	Stdins    []string
 }
 
-func (f *FakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+func (f *FakeRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return f.RunStdin(ctx, "", name, args...)
+}
+
+func (f *FakeRunner) RunStdin(_ context.Context, stdin string, name string, args ...string) ([]byte, error) {
 	call := append([]string{name}, args...)
 	f.Calls = append(f.Calls, call)
+	f.Stdins = append(f.Stdins, stdin)
 	key := strings.Join(call, " ")
 	r, ok := f.Responses[key]
 	if !ok {
@@ -44,9 +76,17 @@ func (f *FakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 }
 
 // DryRunner records calls and never executes anything.
-type DryRunner struct{ Calls [][]string }
+type DryRunner struct {
+	Calls  [][]string
+	Stdins []string
+}
 
-func (d *DryRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+func (d *DryRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return d.RunStdin(ctx, "", name, args...)
+}
+
+func (d *DryRunner) RunStdin(_ context.Context, stdin string, name string, args ...string) ([]byte, error) {
 	d.Calls = append(d.Calls, append([]string{name}, args...))
+	d.Stdins = append(d.Stdins, stdin)
 	return []byte{}, nil
 }
