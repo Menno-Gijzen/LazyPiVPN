@@ -52,6 +52,16 @@ func checkChains(chain, inChain string) error {
 	if !validIdent(inChain) {
 		return fmt.Errorf("invalid chain name %q", inChain)
 	}
+	for _, c := range []string{chain, inChain} {
+		u := strings.ToUpper(c)
+		switch u {
+		case "INPUT", "FORWARD", "OUTPUT", "PREROUTING", "POSTROUTING":
+			return fmt.Errorf("chain name %q is a built-in chain", c)
+		}
+		if strings.HasPrefix(u, "DOCKER") {
+			return fmt.Errorf("chain name %q would touch Docker's chains", c)
+		}
+	}
 	if chain == inChain {
 		return errors.New("forward and input chains must differ")
 	}

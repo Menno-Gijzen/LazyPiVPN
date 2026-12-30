@@ -55,39 +55,53 @@ func checkHookArgs(chain, inChain, dev string) error {
 	return nil
 }
 
-// present runs an iptables check/list command: exit 0 = true, non-zero exit =
-// false, anything else (iptables missing, cancelled) = error.
+// present runs an iptables check/list command: exit 0 = true, exit 1 = false
+// (absent), anything else (other exit codes such as 4 = lock contention,
+// signals, iptables missing, cancelled context) = error. -w waits for the
+// xtables lock.
 func present(ctx context.Context, r sys.Runner, args ...string) (bool, error) {
-	_, err := r.Run(ctx, "iptables", args...)
+	_, err := r.Run(ctx, "iptables", append([]string{"-w"}, args...)...)
 	if err == nil {
 		return true, nil
 	}
-	if sys.IsExit(err) {
+	if code, ok := sys.ExitCode(err); ok && code == 1 {
 		return false, nil
 	}
-	return false, fmt.Errorf("iptables %s: %w", strings.Join(args, " "), err)
+	return false, fmt.Errorf("iptables -w %s: %w", strings.Join(args, " "), err)
 }
 
-// HookState checks which jumps into chain/inChain exist. It only reads.
+// HookState checks which jumps into chain/inChain exist. It only reads. A jump
+// into a chain that does not exist yet is absent (no -C is attempted).
 func HookState(ctx context.Context, r sys.Runner, chain, inChain, dev string) (Hooks, error) {
 	var h Hooks
 	if err := checkHookArgs(chain, inChain, dev); err != nil {
 		return h, err
 	}
-	var err error
-	if h.Forward, err = present(ctx, r, "-C", "FORWARD", "-i", dev, "-j", chain); err != nil {
+	chainOK, err := present(ctx, r, "-S", chain)
+	if err != nil {
+		return h, err
+	}
+	inOK, err := present(ctx, r, "-S", inChain)
+	if err != nil {
 		return h, err
 	}
 	if h.DockerUserExists, err = present(ctx, r, "-S", "DOCKER-USER"); err != nil {
 		return h, err
 	}
-	if h.DockerUserExists {
-		if h.DockerUser, err = present(ctx, r, "-C", "DOCKER-USER", "-i", dev, "-j", chain); err != nil {
+	if chainOK {
+		if h.Forward, err = present(ctx, r, "-C", "FORWARD", "-i", dev, "-j", chain); err != nil {
 			return h, err
 		}
+		if h.DockerUserExists {
+			if h.DockerUser, err = present(ctx, r, "-C", "DOCKER-USER", "-i", dev, "-j", chain); err != nil {
+				return h, err
+			}
+		}
 	}
-	if h.Input, err = present(ctx, r, "-C", "INPUT", "-i", dev, "-j", inChain); err != nil {
-		return h, err
+	if inOK {
+		if h.Input, err = present(ctx, r, "-C", "INPUT", "-i", dev, "-j", inChain); err != nil {
+			return h, err
+		}
 	}
 	return h, nil
 }
@@ -102,7 +116,7 @@ func HookPlan(h Hooks, chain, inChain, dev string) ([]model.Change, error) {
 	add := func(parent, target string) {
 		out = append(out, model.Change{
 			Kind:    "command",
-			Args:    []string{"iptables", "-I", parent, "1", "-i", dev, "-j", target},
+			Args:    []string{"iptables", "-w", "-I", parent, "1", "-i", dev, "-j", target},
 			Summary: fmt.Sprintf("Insert jump %s -> %s for %s", parent, target, dev),
 		})
 	}
@@ -133,6 +147,9 @@ func PersistPlan(fsys sys.FS, rulesV4Path, block, backupDir string, now time.Tim
 	if err != nil {
 		return nil, err
 	}
+	if HasDockerUser(old) && !hasDockerUserJump(block) {
+		return nil, errors.New("rules.v4 declares DOCKER-USER but the block has no DOCKER-USER jump: render it with dockerUser=true")
+	}
 	backup := path.Join(backupDir, "rules.v4."+now.Format("20060102-150405"))
 	return []model.Change{
 		{Kind: "write", Path: backup, Content: string(old), Perm: fs.FileMode(0o600),
@@ -142,4 +159,13 @@ func PersistPlan(fsys sys.FS, rulesV4Path, block, backupDir string, now time.Tim
 		{Kind: "write", Path: rulesV4Path, Content: string(updated), Perm: fs.FileMode(0o640),
 			Summary: "Write lazypivpn block to " + rulesV4Path},
 	}, nil
+}
+
+func hasDockerUserJump(block string) bool {
+	for _, l := range strings.Split(block, "\n") {
+		if strings.HasPrefix(l, "-I DOCKER-USER 1 -i ") {
+			return true
+		}
+	}
+	return false
 }

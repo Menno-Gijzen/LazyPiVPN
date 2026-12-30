@@ -23,6 +23,20 @@ type ExitError struct{ Code int }
 
 func (e *ExitError) Error() string { return "exit status " + strconv.Itoa(e.Code) }
 
+// ExitCode returns the exit status if err means the command ran and exited
+// (or was killed by a signal: code -1). ok is false for start failures.
+func ExitCode(err error) (code int, ok bool) {
+	var ee *exec.ExitError
+	var fe *ExitError
+	switch {
+	case errors.As(err, &ee):
+		return ee.ExitCode(), true
+	case errors.As(err, &fe):
+		return fe.Code, true
+	}
+	return 0, false
+}
+
 // IsExit reports whether err means "the command ran and exited non-zero", as
 // opposed to failing to start (binary missing, context cancelled, ...).
 func IsExit(err error) bool {
