@@ -1,0 +1,4 @@
+V	280302120000Z		0A1B2C	unknown	/CN=alice-phone
+R	290101000000Z	251102100000Z	0A1B2D	unknown	/CN=bob-laptop
+V	290301120000Z		0A1B2F	unknown	/CN=guest-tablet
+V	350101000000Z		0A1B2E	unknown	/CN=server_abc

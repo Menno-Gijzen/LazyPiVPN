@@ -1,0 +1,346 @@
+// Package core is the integration layer: it merges the state files and
+// command output into a Snapshot, builds change plans and applies them.
+package core
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/netip"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"lazypivpn/internal/access"
+	"lazypivpn/internal/backend"
+	"lazypivpn/internal/config"
+	"lazypivpn/internal/model"
+	"lazypivpn/internal/openvpn"
+	"lazypivpn/internal/sys"
+)
+
+const (
+	rulesV4Path = "/etc/iptables/rules.v4"
+	journalDays = "-180d"
+	maxDays     = 3650
+)
+
+var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
+
+// Snapshot is everything the UI shows, read in one pass.
+type Snapshot struct {
+	Server    model.ServerInfo
+	Profiles  []model.Profile
+	Log       []model.LogEvent
+	OldestLog time.Time
+	Hooks     access.Hooks
+	Takeover  []access.Candidate
+	Warnings  []string
+}
+
+// state is what plans are built from: the last successful Snapshot.
+type state struct {
+	profiles []model.Profile
+	network  netip.Prefix
+	dev      string // interface used in firewall rules
+	piAddrs  []netip.Addr
+	hooks    access.Hooks
+	hooksErr error
+}
+
+// Service builds plans and applies them.
+type Service struct {
+	cfg  config.Config
+	b    backend.Backend
+	fsys sys.FS
+	r    sys.Runner
+	now  func() time.Time
+
+	mu   sync.Mutex
+	last *state
+}
+
+func New(cfg config.Config, b backend.Backend, fsys sys.FS, r sys.Runner, now func() time.Time) *Service {
+	return &Service{cfg: cfg, b: b, fsys: fsys, r: r, now: now}
+}
+
+func (s *Service) inChain() string { return s.cfg.Chain + "-IN" }
+
+// ValidateName enforces the profile name rules. It must run before any name
+// reaches pivpn or a file path.
+func ValidateName(name string, existing []model.Profile) error {
+	if !nameRe.MatchString(name) {
+		return errors.New("name must be 1-64 characters: letters, digits, '.', '_', '@', '-', starting with a letter or digit")
+	}
+	for _, p := range existing {
+		if strings.EqualFold(p.Name, name) {
+			if p.Revoked {
+				return fmt.Errorf("a profile named %q already exists (revoked); names cannot be reused", name)
+			}
+			return fmt.Errorf("a profile named %q already exists", name)
+		}
+	}
+	return nil
+}
+
+// firewallDev is the interface the firewall rules match. OpenVPN's `dev tun`
+// creates tun0.
+func firewallDev(dev string) string {
+	if dev == "" {
+		return "tun0"
+	}
+	if last := dev[len(dev)-1]; last < '0' || last > '9' {
+		return dev + "0"
+	}
+	return dev
+}
+
+func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
+	var snap Snapshot
+	warn := func(f string, a ...any) { snap.Warnings = append(snap.Warnings, fmt.Sprintf(f, a...)) }
+	paths := s.b.Paths()
+
+	confRaw, err := s.fsys.ReadFile(paths.ServerConf)
+	if err != nil {
+		return snap, fmt.Errorf("read server.conf: %w", err)
+	}
+	sc, err := openvpn.ParseServerConf(confRaw)
+	if err != nil {
+		return snap, fmt.Errorf("parse server.conf: %w", err)
+	}
+	for _, w := range confWarnings(confRaw) {
+		warn("%s", w)
+	}
+	st := &state{network: sc.Network, dev: firewallDev(sc.Dev)}
+	out, err := s.r.Run(ctx, "systemctl", "is-active", paths.Unit)
+	snap.Server = model.ServerInfo{
+		Running: err == nil && strings.TrimSpace(string(out)) == "active",
+		Backend: s.b.Name(), Network: sc.Network, Proto: sc.Proto, Port: sc.Port, Dev: sc.Dev,
+	}
+
+	certName := strings.TrimSuffix(path.Base(sc.CertPath), ".crt")
+	certs, err := openvpn.ReadPKI(s.fsys, paths.PKIDir, certName)
+	if err != nil {
+		return snap, err
+	}
+
+	// firewall block = source of truth for Access
+	rulesV4, rerr := s.fsys.ReadFile(rulesV4Path)
+	var accessByName map[string]model.Access
+	if rerr != nil {
+		warn("cannot read %s: %v (access limits unknown)", rulesV4Path, rerr)
+	} else if accessByName, err = access.ParseBlock(rulesV4, s.cfg.Chain, s.inChain()); err != nil {
+		warn("cannot parse the lazypivpn block in %s: %v (access limits unknown)", rulesV4Path, err)
+		accessByName = nil
+	}
+
+	// profiles: PKI certs, a valid (non-revoked) entry wins over a revoked duplicate
+	byName := map[string]*model.Profile{}
+	for _, c := range certs {
+		if old, dup := byName[c.Name]; dup && !old.Revoked {
+			continue
+		}
+		byName[c.Name] = &model.Profile{
+			Name: c.Name, Revoked: c.Revoked, RevokedAt: c.RevokedAt, Created: c.Created, Expires: c.Expires,
+		}
+	}
+	names := make([]string, 0, len(byName))
+	for n := range byName {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+
+	sessions, _ := s.readStatus(&snap) // problems become warnings inside
+	sessByName := map[string]model.Session{}
+	for _, se := range sessions {
+		sessByName[se.Name] = se
+	}
+
+	var journal []model.LogEvent
+	jout, jerr := s.r.Run(ctx, "journalctl", "-u", paths.Unit, "-o", "short-iso", "--no-pager", "--since", journalDays)
+	if jerr != nil {
+		warn("journal unavailable (%v): last-seen times unknown", jerr)
+	} else {
+		journal = openvpn.ParseJournal(jout)
+	}
+	snap.Log, snap.OldestLog = journal, openvpn.OldestEvent(journal)
+
+	clients := map[string]netip.Addr{}
+	for _, n := range names {
+		p := byName[n]
+		if nameRe.MatchString(n) {
+			if paths.CCDDir != "" {
+				if b, err := s.fsys.ReadFile(path.Join(paths.CCDDir, n)); err == nil {
+					p.VPNIP = openvpn.ParseCCD(b).VPNIP
+				}
+			}
+			if _, err := s.fsys.Stat(s.b.OvpnPath(n)); err == nil {
+				p.OvpnPath = s.b.OvpnPath(n)
+			}
+		} else {
+			warn("certificate name %q is not a valid profile name; it cannot be managed", n)
+		}
+		if a, ok := accessByName[n]; ok && !p.Revoked {
+			p.Access = a
+			if a.Limited && !p.VPNIP.IsValid() {
+				warn("%s has limited access but no fixed VPN IP in its ccd file", n)
+			}
+		}
+		if se, ok := sessByName[n]; ok && !p.Revoked {
+			se := se
+			p.Session = &se
+		}
+		p.LastSeen, p.LastSeenKnown = openvpn.LastSeen(journal, n)
+		if !p.Revoked && p.VPNIP.IsValid() && nameRe.MatchString(n) {
+			clients[n] = p.VPNIP
+		}
+		snap.Profiles = append(snap.Profiles, *p)
+	}
+	for n := range accessByName {
+		if p, ok := byName[n]; !ok || p.Revoked {
+			warn("the firewall block has rules for %q, which is not an active profile (removed on the next firewall change)", n)
+		}
+	}
+	st.profiles = append([]model.Profile(nil), snap.Profiles...)
+
+	// Pi addresses (targets on these go to the input chain)
+	if ipOut, err := s.r.Run(ctx, "ip", "-4", "-o", "addr", "show"); err != nil {
+		warn("cannot list the Pi's addresses (%v): targets on the Pi may be filed wrongly", err)
+	} else {
+		st.piAddrs = parseAddrs(ipOut)
+	}
+
+	// hooks
+	st.hooks, st.hooksErr = access.HookState(ctx, s.r, s.cfg.Chain, s.inChain(), st.dev)
+	if st.hooksErr != nil {
+		warn("cannot check the firewall hooks: %v", st.hooksErr)
+	}
+	snap.Hooks = st.hooks
+	if st.hooksErr == nil && anyLimited(snap.Profiles) {
+		if m := missingHooks(st.hooks); len(m) > 0 {
+			warn("firewall hooks missing (%s): limits may not be enforced, re-apply the firewall", strings.Join(m, ", "))
+		}
+	}
+
+	// takeover candidates
+	if rerr == nil {
+		snap.Takeover = detectCandidates(rulesV4, s.cfg.Chain, st.dev, clients)
+	}
+
+	s.mu.Lock()
+	s.last = st
+	s.mu.Unlock()
+	return snap, nil
+}
+
+func anyLimited(ps []model.Profile) bool {
+	for _, p := range ps {
+		if !p.Revoked && p.Access.Limited {
+			return true
+		}
+	}
+	return false
+}
+
+func missingHooks(h access.Hooks) []string {
+	var m []string
+	if !h.Forward {
+		m = append(m, "FORWARD")
+	}
+	if h.DockerUserExists && !h.DockerUser {
+		m = append(m, "DOCKER-USER")
+	}
+	if !h.Input {
+		m = append(m, "INPUT")
+	}
+	return m
+}
+
+// readStatus parses the status file row by row so one bad CLIENT_LIST row
+// costs a warning, not the whole list. A missing file is a warning too.
+func (s *Service) readStatus(snap *Snapshot) ([]model.Session, error) {
+	p := s.b.Paths().StatusFile
+	b, err := s.fsys.ReadFile(p)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			snap.Warnings = append(snap.Warnings, fmt.Sprintf("status file %s not found (server stopped?): no live sessions", p))
+		} else {
+			snap.Warnings = append(snap.Warnings, fmt.Sprintf("cannot read status file %s: %v", p, err))
+		}
+		return nil, err
+	}
+	var header string
+	var rows []string
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimRight(l, "\r")
+		switch {
+		case strings.HasPrefix(l, "HEADER\tCLIENT_LIST"):
+			header = l
+		case strings.HasPrefix(l, "CLIENT_LIST\t"):
+			rows = append(rows, l)
+		}
+	}
+	var out []model.Session
+	if header == "" && len(rows) > 0 {
+		snap.Warnings = append(snap.Warnings, "status file has client rows but no CLIENT_LIST header: sessions ignored")
+		return nil, nil
+	}
+	for _, r := range rows {
+		ss, err := openvpn.ParseStatusV3([]byte(header + "\n" + r))
+		if err != nil {
+			snap.Warnings = append(snap.Warnings, fmt.Sprintf("status file: skipped a bad client row (%v)", err))
+			continue
+		}
+		out = append(out, ss...)
+	}
+	return out, nil
+}
+
+// confWarnings flags server.conf settings that undermine the firewall limits.
+func confWarnings(conf []byte) []string {
+	var out []string
+	var c2c, v6 bool
+	sc := bufio.NewScanner(bytes.NewReader(conf))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") || strings.HasPrefix(f[0], ";") {
+			continue
+		}
+		switch f[0] {
+		case "client-to-client":
+			c2c = true
+		case "server-ipv6", "ifconfig-ipv6":
+			v6 = true
+		}
+	}
+	if c2c {
+		out = append(out, "server.conf has client-to-client: VPN clients can reach each other without passing iptables, so limits do not apply between clients")
+	}
+	if v6 {
+		out = append(out, "IPv6 is enabled for the VPN: lazypivpn only filters IPv4, IPv6 traffic of limited clients is unfiltered")
+	}
+	return out
+}
+
+func parseAddrs(b []byte) []netip.Addr {
+	var out []netip.Addr
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] != "inet" {
+				continue
+			}
+			if pf, err := netip.ParsePrefix(f[i+1]); err == nil {
+				out = append(out, pf.Addr())
+			}
+			break
+		}
+	}
+	return out
+}

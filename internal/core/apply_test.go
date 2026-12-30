@@ -1,0 +1,167 @@
+package core
+
+import (
+	"context"
+	"io/fs"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"lazypivpn/internal/model"
+	"lazypivpn/internal/sys"
+)
+
+func addLimited(t *testing.T, e *env) model.Plan {
+	t.Helper()
+	e.snapshot(t)
+	p, err := e.svc.PlanAddLimited("guest-2", 1080, netip.Addr{}, []model.Target{tgt("192.0.2.30", "tcp", 80)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowCommands(e, p)
+	return p
+}
+
+func TestApply_Success(t *testing.T) {
+	e := newEnv(t, nil)
+	p := addLimited(t, e)
+	done, err := e.svc.Apply(context.Background(), p)
+	if err != nil || done != len(p.Changes) {
+		t.Fatalf("done=%d err=%v", done, err)
+	}
+	if !strings.Contains(e.read(t, "/etc/openvpn/ccd/guest-2"), "ifconfig-push 10.8.0.3") {
+		t.Error("ccd not written")
+	}
+	rules := e.read(t, "/etc/iptables/rules.v4")
+	if !strings.Contains(rules, "lazypivpn:guest-2") || !strings.Contains(rules, "lazypivpn:guest-tablet") {
+		t.Errorf("rules.v4:\n%s", rules)
+	}
+	bk := e.read(t, "/var/backups/lazypivpn/rules.v4.20261230-203000")
+	if strings.Contains(bk, "guest-2") {
+		t.Error("backup must hold the old rules")
+	}
+	log := e.read(t, "/var/log/lazypivpn.log")
+	if n := strings.Count(log, "\n"); n != len(p.Changes) {
+		t.Errorf("log has %d lines, want %d:\n%s", n, len(p.Changes), log)
+	}
+	if !strings.HasPrefix(log, "2026-12-30T20:30:00Z ") || !strings.Contains(log, p.Title) {
+		t.Errorf("log format:\n%s", log)
+	}
+	// the restore commands got their stdin
+	for i, c := range e.fake.Calls {
+		if c[0] == "iptables-restore" && e.fake.Stdins[i] == "" {
+			t.Errorf("call %v has no stdin", c)
+		}
+	}
+}
+
+func TestApply_StopsAtFirstError(t *testing.T) {
+	e := newEnv(t, nil)
+	p := addLimited(t, e)
+	e.fake.Responses["iptables-restore --test"] = sys.FakeResp{Err: &sys.ExitError{Code: 1}}
+	before := e.read(t, "/etc/iptables/rules.v4")
+	idx := -1
+	for i, c := range p.Changes {
+		if c.Kind == "command" && len(c.Args) == 2 && c.Args[1] == "--test" {
+			idx = i
+		}
+	}
+	done, err := e.svc.Apply(context.Background(), p)
+	if err == nil || done != idx {
+		t.Fatalf("done=%d want %d err=%v", done, idx, err)
+	}
+	if e.read(t, "/etc/iptables/rules.v4") != before {
+		t.Error("rules.v4 changed after failed --test")
+	}
+	log := e.read(t, "/var/log/lazypivpn.log")
+	if n := strings.Count(log, "\n"); n != idx {
+		t.Errorf("log has %d lines, want %d:\n%s", n, idx, log)
+	}
+	if strings.Contains(log, "Validate") {
+		t.Error("failed change was logged")
+	}
+}
+
+func TestApply_StalePlanGuard(t *testing.T) {
+	e := newEnv(t, nil)
+	p := addLimited(t, e)
+	// somebody edits rules.v4 between planning and applying
+	changed := e.read(t, "/etc/iptables/rules.v4") + "# edited by hand\n"
+	if err := e.fsys.WriteFile("/etc/iptables/rules.v4", []byte(changed), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	done, err := e.svc.Apply(context.Background(), p)
+	if err == nil || !strings.Contains(err.Error(), "changed since") {
+		t.Fatalf("done=%d err=%v", done, err)
+	}
+	if e.read(t, "/etc/iptables/rules.v4") != changed {
+		t.Error("stale plan overwrote the file")
+	}
+	if _, err := e.fsys.Stat("/var/backups/lazypivpn/rules.v4.20261230-203000"); err == nil {
+		t.Error("backup written for stale plan")
+	}
+}
+
+func TestApply_TolerateExit1AndDelete(t *testing.T) {
+	e := newEnv(t, func(_ string, r map[string]sys.FakeResp) {
+		r["iptables -w -D FORWARD -s 1.2.3.4/32 -j DROP"] = sys.FakeResp{Err: &sys.ExitError{Code: 1}}
+		r["iptables -w -D FORWARD -s 5.6.7.8/32 -j DROP"] = sys.FakeResp{Err: &sys.ExitError{Code: 2}}
+	})
+	mk := func(spec string, tol bool) model.Plan {
+		return model.Plan{Title: "t", Changes: []model.Change{
+			{Kind: "command", Args: []string{"iptables", "-w", "-D", "FORWARD", "-s", spec, "-j", "DROP"}, TolerateExit1: tol, Summary: "del"},
+			{Kind: "delete", Path: "/etc/openvpn/ccd/never-existed", Summary: "rm"},
+		}}
+	}
+	if done, err := e.svc.Apply(context.Background(), mk("1.2.3.4/32", true)); err != nil || done != 2 {
+		t.Fatalf("tolerated: done=%d err=%v", done, err)
+	}
+	if done, err := e.svc.Apply(context.Background(), mk("1.2.3.4/32", false)); err == nil || done != 0 {
+		t.Fatalf("not tolerated: done=%d err=%v", done, err)
+	}
+	if done, err := e.svc.Apply(context.Background(), mk("5.6.7.8/32", true)); err == nil || done != 0 {
+		t.Fatalf("exit 2 must fail: done=%d err=%v", done, err)
+	}
+}
+
+func TestApply_PrunesBackups(t *testing.T) {
+	e := newEnv(t, nil)
+	dir := filepath.Join(e.root, "var/backups/lazypivpn")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 25; i++ {
+		p := filepath.Join(dir, "rules.v4."+time.Date(2026, 1, 1+i, 0, 0, 0, 0, time.UTC).Format("20060102-150405"))
+		if err := os.WriteFile(p, []byte("x"), fs.FileMode(0o600)); err != nil {
+			t.Fatal(err)
+		}
+		mt := time.Date(2026, 1, 1+i, 0, 0, 0, 0, time.UTC)
+		os.Chtimes(p, mt, mt)
+	}
+	foreign := filepath.Join(dir, "notes.txt")
+	os.WriteFile(foreign, []byte("keep"), 0o600)
+	os.Chtimes(foreign, time.Unix(1, 0), time.Unix(1, 0))
+	p := addLimited(t, e)
+	if _, err := e.svc.Apply(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	ents, _ := os.ReadDir(dir)
+	n := 0
+	for _, en := range ents {
+		if strings.HasPrefix(en.Name(), "rules.v4.") {
+			n++
+		}
+	}
+	if n != 20 {
+		t.Errorf("%d backups kept, want 20", n)
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Error("foreign file in backup dir was removed")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rules.v4.20261230-203000")); err != nil {
+		t.Error("newest backup pruned")
+	}
+}
