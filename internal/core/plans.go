@@ -366,7 +366,7 @@ func (s *Service) PlanTakeover(c access.Candidate) (model.Plan, error) {
 	if err != nil {
 		return model.Plan{}, fmt.Errorf("read %s: %w", rulesV4Path, err)
 	}
-	tk, err := takeoverPlan(c, s.fsys, s.b.Paths().CCDDir, s.cfg.BackupDir, oldRules, s.now())
+	tk, err := access.TakeoverPlan(c, s.fsys, s.b.Paths().CCDDir, s.cfg.BackupDir, oldRules, s.now())
 	if err != nil {
 		return model.Plan{}, err
 	}

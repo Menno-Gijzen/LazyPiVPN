@@ -230,7 +230,7 @@ func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 
 	// takeover candidates
 	if rerr == nil {
-		snap.Takeover = detectCandidates(rulesV4, s.cfg.Chain, st.dev, clients)
+		snap.Takeover = access.Detect(rulesV4, s.cfg.Chain, st.dev, clients)
 	}
 
 	s.mu.Lock()
