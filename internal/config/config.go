@@ -3,7 +3,11 @@ package config
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"regexp"
+	"syscall"
 
 	"github.com/joho/godotenv"
 )
@@ -14,18 +18,62 @@ type Config struct {
 	CCDDir, PKIDir, StatusFile, OvpnDir, Unit                              string
 }
 
-var implicitFiles = []string{"/etc/lazypivpn/.env", ".env"}
+// Package vars so tests can override host-dependent behaviour.
+var (
+	systemEnvFile = "/etc/lazypivpn/.env"
+	localEnvFile  = ".env" // never read when running as root
+	geteuid       = os.Geteuid
+	// fileOwner returns the owner uid and mode of path.
+	fileOwner = func(path string) (uint32, fs.FileMode, error) {
+		fi, err := os.Stat(path)
+		if err != nil {
+			return 0, 0, err
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, 0, fmt.Errorf("cannot determine owner of %s", path)
+		}
+		return st.Uid, fi.Mode().Perm(), nil
+	}
+)
+
+var (
+	unitRe  = regexp.MustCompile(`^[A-Za-z0-9@._-]+$`)
+	sshRe   = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.:_-]+$`)
+	chainRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,24}$`)
+)
+
+// checkTrusted (root only) requires uid 0 ownership and no group/world write.
+func checkTrusted(path string) error {
+	uid, mode, err := fileOwner(path)
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	if uid != 0 {
+		return fmt.Errorf("%s must be owned by root (uid 0), found uid %d", path, uid)
+	}
+	if mode&0o022 != 0 {
+		return fmt.Errorf("%s must not be group- or world-writable (mode %o)", path, mode)
+	}
+	return nil
+}
 
 // Load reads envFile (an error if it is set but unreadable), or, when empty,
 // /etc/lazypivpn/.env then ./.env if present. Real environment variables win.
 func Load(envFile string) (Config, error) {
 	vals := map[string]string{}
+	root := geteuid() == 0
 	merge := func(path string, must bool) error {
+		if _, err := os.Stat(path); err != nil && !must && os.IsNotExist(err) {
+			return nil
+		}
+		if root {
+			if err := checkTrusted(path); err != nil {
+				return err
+			}
+		}
 		m, err := godotenv.Read(path)
 		if err != nil {
-			if !must && os.IsNotExist(err) {
-				return nil
-			}
 			return fmt.Errorf("read %s: %w", path, err)
 		}
 		for k, v := range m {
@@ -38,7 +86,11 @@ func Load(envFile string) (Config, error) {
 			return Config{}, err
 		}
 	} else {
-		for _, p := range implicitFiles {
+		files := []string{systemEnvFile, localEnvFile}
+		if root {
+			files = files[:1]
+		}
+		for _, p := range files {
 			if err := merge(p, false); err != nil {
 				return Config{}, err
 			}
@@ -53,7 +105,7 @@ func Load(envFile string) (Config, error) {
 		}
 		return def
 	}
-	return Config{
+	c := Config{
 		SSHTarget:  get("LAZYPIVPN_SSH_TARGET", ""),
 		Backend:    get("LAZYPIVPN_BACKEND", "auto"),
 		Chain:      get("LAZYPIVPN_CHAIN", "LAZYPIVPN"),
@@ -66,5 +118,37 @@ func Load(envFile string) (Config, error) {
 		StatusFile: get("LAZYPIVPN_STATUS_FILE", ""),
 		OvpnDir:    get("LAZYPIVPN_OVPN_DIR", ""),
 		Unit:       get("LAZYPIVPN_UNIT", "openvpn@server"),
-	}, nil
+	}
+	return c, c.validate()
+}
+
+func (c *Config) validate() error {
+	paths := []struct {
+		name string
+		p    *string
+	}{
+		{"LAZYPIVPN_SETUPVARS", &c.SetupVars}, {"LAZYPIVPN_SERVER_CONF", &c.ServerConf},
+		{"LAZYPIVPN_CCD_DIR", &c.CCDDir}, {"LAZYPIVPN_PKI_DIR", &c.PKIDir},
+		{"LAZYPIVPN_STATUS_FILE", &c.StatusFile}, {"LAZYPIVPN_OVPN_DIR", &c.OvpnDir},
+		{"LAZYPIVPN_BACKUP_DIR", &c.BackupDir}, {"LAZYPIVPN_CHANGE_LOG", &c.ChangeLog},
+	}
+	for _, f := range paths {
+		if *f.p == "" {
+			continue
+		}
+		if !filepath.IsAbs(*f.p) {
+			return fmt.Errorf("%s must be an absolute path, got %q", f.name, *f.p)
+		}
+		*f.p = filepath.Clean(*f.p)
+	}
+	if !unitRe.MatchString(c.Unit) {
+		return fmt.Errorf("LAZYPIVPN_UNIT %q is invalid", c.Unit)
+	}
+	if c.SSHTarget != "" && !sshRe.MatchString(c.SSHTarget) {
+		return fmt.Errorf("LAZYPIVPN_SSH_TARGET %q must look like user@host", c.SSHTarget)
+	}
+	if !chainRe.MatchString(c.Chain) {
+		return fmt.Errorf("LAZYPIVPN_CHAIN %q must match [A-Za-z0-9_-]{1,24}", c.Chain)
+	}
+	return nil
 }
