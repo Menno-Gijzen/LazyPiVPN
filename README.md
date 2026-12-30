@@ -62,6 +62,8 @@ Most values are auto-detected from PiVPN's `setupVars.conf` and OpenVPN's `serve
 
 Press `s` to edit the configuration values inside the TUI, e.g. when the server gets a new address and `LAZYPIVPN_SSH_TARGET` changes. Changes show a preview and need confirmation. They are written atomically to the env file that was loaded (or `/etc/lazypivpn/.env` when running as root) and take effect without restarting. `LAZYPIVPN_CHAIN` and any key overridden by a real environment variable are read-only; `LAZYPIVPN_DEPLOY_TARGET` is dev-only and not shown.
 
+Note: the settings screen runs as root, so it can point the change log (`LAZYPIVPN_CHANGE_LOG`) and backup directory (`LAZYPIVPN_BACKUP_DIR`) at any path on the system. Pick dedicated locations; the tool writes and prunes only its own files there (`rules.v4.*`, `ccd-*`).
+
 Example `.env` (documentation addresses only):
 
 ```sh
@@ -76,6 +78,8 @@ sudo lazypivpn [--env <file>] [--fixture <dir>]
 ```
 
 Not root: prints `lazypivpn needs root: run "sudo lazypivpn"` and exits (except in `--fixture` mode).
+
+**Run it inside `tmux` or `screen`, from the LAN — not over the VPN it manages.** Revoking or reconnecting a client restarts OpenVPN, which drops every VPN session, yours included. While a change is being applied, `ctrl+c`, `Q` and SIGINT/SIGTERM/SIGHUP do not stop it: keys show "applying — please wait", and a signal quits only after the apply has finished. Commands such as `pivpn add` have no timeout; if one hangs, kill it from another shell.
 
 ### Demo mode
 
@@ -115,13 +119,15 @@ lazypivpn is built so it cannot quietly break an existing firewall.
 
 - **Own chains only.** Rules live in `LAZYPIVPN` (forward) and `LAZYPIVPN-IN` (input). They are changed with `iptables-restore --noflush`, limited to those chains. No other chain is flushed, reordered or edited, apart from the tool's own jump rules and rules you confirmed during takeover.
 - **Hooks at position 1.** Jumps into the tool's chains are inserted at position 1 of `FORWARD`, `DOCKER-USER` (when present) and `INPUT`, so Docker or other tools cannot reorder them away. If hooks go missing a banner offers a repair (`F`).
-- **Persistence without `netfilter-persistent save`.** `netfilter-persistent save` would write Docker's runtime rules into `rules.v4`, and `reload` would flush Docker's live rules. Instead the tool rewrites only a marked block (`# BEGIN lazypivpn` ... `# END lazypivpn`) in `/etc/iptables/rules.v4`. Before writing, it makes a timestamped backup and validates the result with `iptables-restore --test`. It never calls `netfilter-persistent save` or `reload`.
+- **Persistence without `netfilter-persistent save`.** `netfilter-persistent save` would write Docker's runtime rules into `rules.v4`, and `reload` would flush Docker's live rules. Instead the tool rewrites only a marked block (`# BEGIN lazypivpn` ... `# END lazypivpn`) in `/etc/iptables/rules.v4`. Every firewall change first makes a timestamped backup and validates the new file with `iptables-restore --test`; only then does it touch the live firewall, and the file is written last. It never calls `netfilter-persistent save` or `reload`.
+- **Never run `netfilter-persistent save` while lazypivpn's chains are live.** It writes the chains into `rules.v4` without the block markers. lazypivpn detects its rules outside the block and refuses every firewall change ("rules.v4 contains lazypivpn rules outside its block") until you fix the file by hand: restore the newest backup from the backup directory, or delete the saved `LAZYPIVPN`/`LAZYPIVPN-IN` lines outside the block.
 - **Preview and explicit confirm for every change.** Adding, editing, revoking, repairing and taking over all show the exact ccd lines, files and iptables changes first; nothing is applied until you confirm.
 - **Stale-plan guards.** A plan is checked against current state at apply time; if something changed since the preview, it is refused and you start over.
 - **Change log.** Every applied change is appended to the change log with an RFC3339 timestamp, plan title and one line per change.
 - **PiVPN stays in charge of certificates.** Profiles are created and revoked only through `pivpn add -n <name> nopass -d <days>` and `pivpn revoke -n <name> -y`. The easy-rsa PKI is never written directly.
-- **Revoking a connected profile restarts OpenVPN briefly**, so the session is dropped immediately. Other connected clients reconnect automatically.
-- **Takeover converts only simple per-client allow-lists** (per-client ACCEPT to host/port, then DROP). Anything else is listed as "can't convert" and left untouched. Before conversion, `rules.v4` and the affected ccd files are backed up.
+- **Revoking a connected or limited profile restarts OpenVPN briefly**, so the session is dropped immediately. Other connected clients reconnect automatically. Changing a connected full-access profile to limited also restarts OpenVPN when its VPN IP changes, so the device comes back on its fixed IP.
+- **Fixed VPN IPs never collide with live sessions.** A new fixed IP skips every ccd IP, every address a connected client holds (also from the dynamic pool) and the server's own address.
+- **Takeover converts only simple per-client allow-lists** (per-client ACCEPT to host/port, then DROP). Anything else is listed as "can't convert" and left untouched. Before conversion, `rules.v4` and the affected ccd files are backed up. After takeover the client's limits sit in lazypivpn's chains, which are hooked in at the top of `FORWARD`/`DOCKER-USER` (and `INPUT`). Any other hand-written restriction for that client that was placed *before* the converted lines no longer applies to it, because the client's traffic is now accepted or dropped in lazypivpn's chain first. Review such rules before taking over.
 
 ### Limited profiles
 
