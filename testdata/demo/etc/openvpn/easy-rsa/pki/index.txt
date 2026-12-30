@@ -1,0 +1,8 @@
+V	280302120000Z		0A1B2C	unknown	/CN=alice-phone
+V	280410120000Z		0A1B30	unknown	/CN=alice-laptop
+V	290101000000Z		0A1B31	unknown	/CN=bob-laptop
+V	290215120000Z		0A1B32	unknown	/CN=dad-tablet
+V	290301120000Z		0A1B2F	unknown	/CN=guest-tablet
+V	290520120000Z		0A1B33	unknown	/CN=living-room-tv
+R	270101000000Z	261102100000Z	0A1B2D	unknown	/CN=old-phone
+V	350101000000Z		0A1B2E	unknown	/CN=server_abc

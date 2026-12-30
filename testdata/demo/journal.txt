@@ -1,0 +1,8 @@
+2026-12-30T08:12:01+01:00 host ovpn-server[1012]: 198.51.100.7:6256 [alice-phone] Peer Connection Initiated with [AF_INET]198.51.100.7:6256
+2026-12-30T09:40:10+01:00 host ovpn-server[1012]: 203.0.113.80:21120 [alice-laptop] Peer Connection Initiated with [AF_INET]203.0.113.80:21120
+2026-12-30T12:05:44+01:00 host ovpn-server[1012]: alice-laptop/203.0.113.80:21120 SIGTERM[soft,delayed-exit] received, client-instance exiting
+2026-12-30T14:20:00+01:00 host ovpn-server[1012]: 198.51.100.61:4410 [guest-tablet] Peer Connection Initiated with [AF_INET]198.51.100.61:4410
+2026-12-30T15:02:13+01:00 host ovpn-server[1012]: 198.51.100.61:4410 [guest-tablet] Inactivity timeout (--ping-restart), restarting
+2026-12-30T16:35:00+01:00 host ovpn-server[1012]: 198.51.100.7:51172 [alice-phone] Peer Connection Initiated with [AF_INET]198.51.100.7:51172
+2026-12-30T19:58:00+01:00 host ovpn-server[1012]: 203.0.113.44:40022 [bob-laptop] Peer Connection Initiated with [AF_INET]203.0.113.44:40022
+2026-12-30T20:10:00+01:00 host ovpn-server[1012]: 198.51.100.23:61100 [dad-tablet] Peer Connection Initiated with [AF_INET]198.51.100.23:61100

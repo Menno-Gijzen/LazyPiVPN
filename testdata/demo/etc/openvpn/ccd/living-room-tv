@@ -1,0 +1,5 @@
+ifconfig-push 10.8.0.7 255.255.255.0
+push-remove redirect-gateway
+push-remove dhcp-option
+push-remove block-outside-dns
+push "route 192.0.2.20 255.255.255.255"
