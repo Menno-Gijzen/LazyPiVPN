@@ -3,6 +3,7 @@ package sys
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -24,5 +25,21 @@ func TestFS_RootPrefix(t *testing.T) {
 	}
 	if _, err := f.Stat("/etc/x"); err == nil {
 		t.Fatal("expected not exist")
+	}
+}
+
+// A failing directory fsync after the rename is best effort: the write landed
+// and must not be reported as failed.
+func TestFS_WriteFile_DirSyncBestEffort(t *testing.T) {
+	old := syncDir
+	defer func() { syncDir = old }()
+	called := false
+	syncDir = func(string) error { called = true; return syscall.EINVAL }
+	f := FS{Root: t.TempDir()}
+	if err := f.WriteFile("/etc/x", []byte("new"), 0o600); err != nil {
+		t.Fatalf("landed write reported as failed: %v", err)
+	}
+	if b, _ := f.ReadFile("/etc/x"); string(b) != "new" || !called {
+		t.Fatalf("got %q, dir sync called %v", b, called)
 	}
 }

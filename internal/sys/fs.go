@@ -56,7 +56,16 @@ func (f FS) WriteFile(p string, b []byte, perm fs.FileMode) error {
 		cleanup()
 		return err
 	}
-	// make the rename durable (power cut on an SD card)
+	// Make the rename durable (power cut on an SD card). Best effort: the
+	// file has landed, so a failing directory sync (EINVAL/ENOTSUP on some
+	// filesystems) must not be reported as a failed write, which could make
+	// a caller roll back a change that is already in place.
+	_ = syncDir(dir)
+	return nil
+}
+
+// syncDir fsyncs a directory (a variable so tests can make it fail).
+var syncDir = func(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
