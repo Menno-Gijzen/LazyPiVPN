@@ -62,6 +62,7 @@ type state struct {
 	// when it could not be read or parsed (limits unknown: firewall plans refuse).
 	rulesV4   []byte
 	accessErr error
+	crl       crlState
 }
 
 // Service builds plans and applies them.
@@ -71,6 +72,7 @@ type Service struct {
 	fsys sys.FS
 	r    sys.Runner
 	now  func() time.Time
+	ids  idLookup
 
 	mu   sync.Mutex
 	last *state
@@ -89,7 +91,7 @@ type Service struct {
 const journalTTL = 60 * time.Second
 
 func New(cfg config.Config, b backend.Backend, fsys sys.FS, r sys.Runner, now func() time.Time) *Service {
-	return &Service{cfg: cfg, b: b, fsys: fsys, r: r, now: now}
+	return &Service{cfg: cfg, b: b, fsys: fsys, r: r, now: now, ids: osLookup()}
 }
 
 func (s *Service) inChain() string { return s.cfg.Chain + "-IN" }
@@ -206,6 +208,10 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 		warn("%s", w)
 	}
 	st := &state{network: sc.Network, dev: firewallDev(sc.Dev)}
+	st.crl = s.readCRL(sc)
+	if st.crl.unreadable {
+		warn("%s (%s) — every client will be refused; press F to repair", crlWarnPrefix, st.crl.path)
+	}
 	out, err := s.r.Run(ctx, "systemctl", "is-active", paths.Unit)
 	snap.Server = model.ServerInfo{
 		Running: err == nil && strings.TrimSpace(string(out)) == "active",

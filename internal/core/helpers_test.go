@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -141,3 +142,5 @@ func snapProfiles(names ...string) []model.Profile {
 	}
 	return out
 }
+
+func itoa(n int) string { return strconv.Itoa(n) }

@@ -17,7 +17,9 @@ type ServerConf struct {
 	Network                               netip.Prefix
 	CCDDir, StatusFile, CertPath, CRLPath string
 	StatusVersion                         int
-	Pushes                                []string
+	// User and Group are the privilege-drop directives (empty = run as root).
+	User, Group string
+	Pushes      []string
 }
 
 // ParseServerConf parses an OpenVPN server.conf.
@@ -80,6 +82,14 @@ func ParseServerConf(b []byte) (ServerConf, error) {
 		case "crl-verify":
 			if len(args) > 0 {
 				c.CRLPath = args[0]
+			}
+		case "user":
+			if len(args) > 0 {
+				c.User = args[0]
+			}
+		case "group":
+			if len(args) > 0 {
+				c.Group = args[0]
 			}
 		case "push":
 			if len(args) > 0 {

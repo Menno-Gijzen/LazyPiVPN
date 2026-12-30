@@ -362,6 +362,9 @@ func (s *Service) PlanRevoke(name string) (model.Plan, error) {
 		return model.Plan{}, err
 	}
 	changes := []model.Change{{Kind: "command", Args: s.b.RevokeCommand(name), Summary: "Revoke profile " + name + " with pivpn"}}
+	// pivpn copies a root:root 0600 CRL over the readable one: put it right
+	// back before anything (the restart!) makes OpenVPN re-read it.
+	changes = append(changes, st.crl.fixChanges(true)...)
 	if p.Session != nil || p.Access.Limited {
 		// The CRL is only checked on new TLS handshakes: restart so the revoked,
 		// still-connected device is dropped (and its rules can go). A limited
@@ -414,6 +417,14 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 	if err != nil {
 		return model.Plan{}, err
 	}
+	crl := st.crl.fixChanges(false)
+	if !st.crl.unreadable {
+		crl = nil
+	}
+	if len(crl) > 0 && (st.hooksErr != nil || accessRefusal(st) != nil || len(missingHooks(st.hooks)) == 0) {
+		// only the CRL needs repair (or the firewall state is unusable)
+		return model.Plan{Title: "Repair OpenVPN CRL", Changes: crl}, nil
+	}
 	if st.hooksErr != nil {
 		return model.Plan{}, fmt.Errorf("firewall state unknown (%v): refresh and retry", st.hooksErr)
 	}
@@ -428,7 +439,8 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 		return model.Plan{}, err
 	}
 	// no rules.v4 change: the persisted block is already what we load
-	return s.newPlan(st, "Re-apply firewall", append(fw.live, fw.hooks...), true)
+	changes := append(crl, append(fw.live, fw.hooks...)...)
+	return s.newPlan(st, "Re-apply firewall", changes, true)
 }
 
 // PlanTakeover converts a client's hand-written rules into lazypivpn access.

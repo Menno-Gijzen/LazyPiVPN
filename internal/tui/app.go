@@ -260,7 +260,7 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "s":
 		a.openSettings()
 	case "F":
-		if a.hooksMissing() && a.pl != nil {
+		if (a.hooksMissing() || a.crlUnreadable()) && a.pl != nil {
 			a.planThenPreview(a.pl.PlanRepairHooks)
 		}
 	case "T":
@@ -397,6 +397,21 @@ func (a *app) toggleRevoked() {
 	a.clamp()
 }
 
+// core's warning for a CRL the OpenVPN user cannot read (shown as the F banner).
+const crlWarn = "OpenVPN cannot read its CRL"
+
+func (a *app) crlUnreadable() bool {
+	if !a.loaded {
+		return false
+	}
+	for _, w := range a.snap.Warnings {
+		if strings.HasPrefix(w, crlWarn) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) hooksMissing() bool {
 	h := a.snap.Hooks
 	if !a.loaded || a.hookCheckFailed() {
@@ -439,13 +454,18 @@ func (a *app) banner() []string {
 	if a.hooksMissing() {
 		b = append(b, styWarn.Render("firewall hooks missing — press F to repair"))
 	}
+	for _, w := range a.snap.Warnings {
+		if strings.HasPrefix(w, crlWarn) {
+			b = append(b, styWarn.Render(w))
+		}
+	}
 	if n := a.takeoverCount(); n > 0 {
 		b = append(b, styWarn.Render(fmt.Sprintf("%d hand-written rules can be taken over — press T", n)))
 	}
 	const maxWarn = 3
 	var warns []string
 	for _, w := range a.snap.Warnings {
-		if strings.HasPrefix(w, "firewall hooks missing") { // shown as the F banner
+		if strings.HasPrefix(w, "firewall hooks missing") || strings.HasPrefix(w, crlWarn) { // shown as the F banner
 			continue
 		}
 		warns = append(warns, w)

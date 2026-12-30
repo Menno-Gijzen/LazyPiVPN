@@ -38,3 +38,13 @@ func TestParseServerConf_BadServer(t *testing.T) {
 		t.Error("expected error for non-contiguous mask")
 	}
 }
+
+func TestParseServerConf_UserGroup(t *testing.T) {
+	c, err := ParseServerConf([]byte("user nobody\ngroup nogroup\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.User != "nobody" || c.Group != "nogroup" {
+		t.Errorf("user/group = %q %q", c.User, c.Group)
+	}
+}

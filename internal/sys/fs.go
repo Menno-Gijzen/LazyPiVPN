@@ -5,7 +5,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
+
+// Owner returns the numeric owner and group of a file; ok is false when the
+// platform does not expose them.
+func Owner(info fs.FileInfo) (uid, gid int, ok bool) {
+	st, isStat := info.Sys().(*syscall.Stat_t)
+	if !isStat || st == nil {
+		return 0, 0, false
+	}
+	return int(st.Uid), int(st.Gid), true
+}
 
 // FS resolves absolute paths under Root (empty Root = the real filesystem).
 type FS struct{ Root string }

@@ -438,3 +438,21 @@ func TestRefresh_QueuedForceRunsOnceAfterCurrent(t *testing.T) {
 		t.Errorf("normal=%d forced=%d", normal, forced)
 	}
 }
+
+func TestBanner_CRLUnreadable_OffersRepair(t *testing.T) {
+	s := fixtureSnap()
+	w := "OpenVPN cannot read its CRL (/etc/openvpn/crl.pem) — every client will be refused; press F to repair"
+	s.Warnings = []string{w}
+	a := newTestApp(s)
+	v := a.View()
+	mustContain(t, v, "OpenVPN cannot read its CRL", "press F to repair")
+	if strings.Count(v, "OpenVPN cannot read its CRL") != 1 {
+		t.Error("CRL banner duplicated")
+	}
+	f := &fakePlanner{plan: model.Plan{Title: "Repair OpenVPN CRL"}}
+	a.pl = f
+	press(a, "F")
+	if len(f.plans) != 1 || f.plans[0] != "repair" {
+		t.Errorf("F did not plan a repair: %v", f.plans)
+	}
+}
