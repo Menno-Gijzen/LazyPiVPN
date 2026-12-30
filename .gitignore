@@ -1,0 +1,5 @@
+.env
+.superpowers/
+testdata-private/
+dist/
+*.bak*
