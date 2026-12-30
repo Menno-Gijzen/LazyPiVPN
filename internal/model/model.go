@@ -64,6 +64,10 @@ type Change struct {
 	Summary       string
 	// Perm is the file mode for "write" changes (0 = caller's default).
 	Perm fs.FileMode
+	// TolerateExit1 marks a "command" whose exit status 1 is not a failure,
+	// e.g. `iptables -D` of a rule that is already gone. The applier ignores
+	// exit 1 for these (any other failure still aborts).
+	TolerateExit1 bool
 }
 
 type Plan struct {
