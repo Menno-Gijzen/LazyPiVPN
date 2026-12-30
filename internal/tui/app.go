@@ -46,12 +46,14 @@ type app struct {
 	// pendingForce: `r` pressed during a refresh; one forced refresh runs when it ends.
 	pendingForce bool
 
-	now    func() time.Time
-	w, h   int
-	focus  int    // 1..3
-	sel    [3]int // selected row per panel (index 1 = profiles, 2 = connected)
-	help   bool
-	notice string
+	now   func() time.Time
+	w, h  int
+	focus int    // 1..3
+	sel   [3]int // selected row per panel (index 1 = profiles, 2 = connected)
+	help  bool
+	// showRevoked: list revoked profiles in the Profiles panel (hidden by default).
+	showRevoked bool
+	notice      string
 
 	pl         planner
 	form       *form
@@ -247,6 +249,8 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.move(1)
 	case "k", "up":
 		a.move(-1)
+	case "v":
+		a.toggleRevoked()
 	case "r":
 		if a.inflight {
 			a.pendingForce = true
@@ -290,7 +294,7 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (a *app) rows() int {
 	switch a.focus {
 	case 2:
-		return len(a.snap.Profiles)
+		return len(a.visibleProfiles())
 	case 3:
 		return len(connected(a.snap.Profiles))
 	}
@@ -307,7 +311,7 @@ func (a *app) move(d int) {
 }
 
 func (a *app) clamp() {
-	a.sel[1] = max(0, min(a.sel[1], len(a.snap.Profiles)-1))
+	a.sel[1] = max(0, min(a.sel[1], len(a.visibleProfiles())-1))
 	a.sel[2] = max(0, min(a.sel[2], len(connected(a.snap.Profiles))-1))
 }
 
@@ -317,7 +321,7 @@ func (a *app) selected() *model.Profile { return a.profileAt(a.focus) }
 func (a *app) listFor(panel int) []model.Profile {
 	switch panel {
 	case 2:
-		return a.snap.Profiles
+		return a.visibleProfiles()
 	case 3:
 		return connected(a.snap.Profiles)
 	}
@@ -333,6 +337,64 @@ func (a *app) profileAt(panel int) *model.Profile {
 		return &list[i]
 	}
 	return nil
+}
+
+// visibleProfiles is the Profiles panel's list: revoked ones only on request.
+func (a *app) visibleProfiles() []model.Profile {
+	if a.showRevoked {
+		return a.snap.Profiles
+	}
+	out := make([]model.Profile, 0, len(a.snap.Profiles))
+	for _, p := range a.snap.Profiles {
+		if !p.Revoked {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (a *app) revokedCount() int {
+	n := 0
+	for _, p := range a.snap.Profiles {
+		if p.Revoked {
+			n++
+		}
+	}
+	return n
+}
+
+// toggleRevoked flips revoked visibility. The selected profile stays selected
+// by name; if it just became hidden, the nearest visible one is selected.
+func (a *app) toggleRevoked() {
+	all := a.snap.Profiles
+	cur := -1 // index of the selection in the full list
+	if p := a.profileAt(2); p != nil {
+		for i := range all {
+			if all[i].Name == p.Name {
+				cur = i
+			}
+		}
+	}
+	a.showRevoked = !a.showRevoked
+	vis := a.visibleProfiles()
+	if cur < 0 {
+		a.clamp()
+		return
+	}
+	best, bestD := -1, 0
+	for j, p := range vis {
+		for i := range all {
+			if all[i].Name == p.Name {
+				if d := max(i-cur, cur-i); best < 0 || d <= bestD { // tie: the later one
+					best, bestD = j, d
+				}
+			}
+		}
+	}
+	if best >= 0 {
+		a.sel[1] = best
+	}
+	a.clamp()
 }
 
 func (a *app) hooksMissing() bool {

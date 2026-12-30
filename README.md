@@ -104,6 +104,7 @@ Layout: Server, Profiles and Connected panels on the left; details of the select
 | `c` | Show/copy the `scp` command for the profile's `.ovpn` |
 | `q` | Show a QR code of the `.ovpn`. Most inline `.ovpn` files are too large for a single QR code; if so, use `c` instead |
 | `x` | Remove the `.ovpn` copy from the server (it can only be recreated by adding a new profile) |
+| `v` | Show/hide revoked profiles (hidden by default; they stay in PiVPN's records and their names remain taken) |
 | `F` | Repair missing firewall hooks |
 | `T` | Take over hand-written per-client rules |
 | `s` | Settings (edit the env-file values, see below) |

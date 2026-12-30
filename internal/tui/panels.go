@@ -137,8 +137,14 @@ func (a *app) listPanel(title string, ps []model.Profile, panel, w, h int, row f
 }
 
 func (a *app) profilesPanel(w, h int) string {
-	ps := a.snap.Profiles
-	return a.listPanel(fmt.Sprintf("[2] Profiles (%d)", len(ps)), ps, 2, w, h, profileRow)
+	ps := a.visibleProfiles()
+	title := fmt.Sprintf("[2] Profiles (%d)", len(ps))
+	if !a.showRevoked {
+		if n := a.revokedCount(); n > 0 {
+			title = fmt.Sprintf("[2] Profiles (%d, %d revoked hidden)", len(ps), n)
+		}
+	}
+	return a.listPanel(title, ps, 2, w, h, profileRow)
 }
 
 func (a *app) connectedPanel(w, h int) string {

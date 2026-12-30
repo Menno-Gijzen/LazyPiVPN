@@ -11,7 +11,7 @@ var helpHints = []hint{
 	{"tab", "focus"}, {"1/2/3", "focus panel"}, {"j/k", "move"},
 	{"a", "add"}, {"l", "add limited"}, {"e", "access"}, {"d", "revoke"},
 	{"c", "copy scp"}, {"q", "qr"}, {"x", "remove .ovpn"},
-	{"F", "repair hooks"}, {"T", "take over rules"},
+	{"v", "show/hide revoked"}, {"F", "repair hooks"}, {"T", "take over rules"},
 	{"s", "settings"}, {"r", "refresh"}, {"?", "help"}, {"Q", "quit"},
 }
 
@@ -31,6 +31,13 @@ func (a *app) hints() []hint {
 		if p.OvpnPath != "" {
 			h = append(h, hint{"x", "remove .ovpn"})
 		}
+	}
+	if a.revokedCount() > 0 {
+		label := "show revoked"
+		if a.showRevoked {
+			label = "hide revoked"
+		}
+		h = append(h, hint{"v", label})
 	}
 	return append(h, hint{"s", "settings"}, hint{"r", "refresh"}, hint{"?", "help"}, hint{"Q", "quit"})
 }

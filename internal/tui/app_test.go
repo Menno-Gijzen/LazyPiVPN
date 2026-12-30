@@ -79,7 +79,7 @@ func mustContain(t *testing.T, view string, want ...string) {
 }
 
 func TestView_ShowsPanelsAndMarkers(t *testing.T) {
-	v := newTestApp(fixtureSnap()).View()
+	v := press(newTestApp(fixtureSnap()), "v").View()
 	mustContain(t, v, "[1] Server", "[2] Profiles (3)", "[3] Connected (1)",
 		"● alice-phone", "✗ bob-laptop", "guest-tablet [limited]", "Log")
 	if !strings.Contains(v, "○ guest-tablet") {
@@ -120,7 +120,7 @@ func TestFocusKeys(t *testing.T) {
 }
 
 func TestMove(t *testing.T) {
-	a := press(newTestApp(fixtureSnap()), "2", "j", "j", "j")
+	a := press(newTestApp(fixtureSnap()), "v", "2", "j", "j", "j")
 	if a.sel[1] != 2 {
 		t.Errorf("clamped sel = %d", a.sel[1])
 	}
@@ -131,7 +131,7 @@ func TestMove(t *testing.T) {
 }
 
 func TestKeys_HiddenWhenInvalid(t *testing.T) {
-	a := press(newTestApp(fixtureSnap()), "2", "j") // bob-laptop, revoked, has .ovpn
+	a := press(newTestApp(fixtureSnap()), "v", "2", "j") // bob-laptop, revoked, has .ovpn
 	v := a.View()
 	if strings.Contains(v, "d revoke") {
 		t.Errorf("d revoke shown on revoked profile\n%s", v)
@@ -339,7 +339,7 @@ func TestFixtureTree_Renders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := newTestApp(snap).View()
+	v := press(newTestApp(snap), "v").View()
 	mustContain(t, v, "[2] Profiles (3)", "alice-phone", "bob-laptop", "guest-tablet")
 	if os.Getenv("TUI_DUMP") != "" {
 		t.Log("\n" + v)
