@@ -34,6 +34,8 @@ type app struct {
 	loaded   bool
 	err      error
 	inflight bool
+	// pendingForce: `r` pressed during a refresh; one forced refresh runs when it ends.
+	pendingForce bool
 
 	now    func() time.Time
 	w, h   int
@@ -94,14 +96,17 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Batch(a.startFetch(false), tick())
 	case snapshotMsg:
 		a.inflight = false
-		if m.gen != a.gen {
-			break
+		if m.gen == a.gen {
+			if m.err != nil {
+				a.err = m.err
+			} else {
+				a.takeSnapshot(m.Snapshot)
+			}
 		}
-		if m.err != nil {
-			a.err = m.err
-			break
+		if a.pendingForce && !a.applying {
+			a.pendingForce = false
+			return a, a.startFetch(true)
 		}
-		a.takeSnapshot(m.Snapshot)
 	case applyDoneMsg:
 		a.applyDone(m)
 	case spinMsg:
@@ -177,6 +182,10 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "k", "up":
 		a.move(-1)
 	case "r":
+		if a.inflight {
+			a.pendingForce = true
+			return a, nil
+		}
 		return a, a.startFetch(true)
 	case "F":
 		if a.hooksMissing() && a.pl != nil {

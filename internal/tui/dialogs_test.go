@@ -98,13 +98,10 @@ func TestRevoke_ConfirmText(t *testing.T) {
 }
 
 func TestRevoke_WithRestartText(t *testing.T) {
-	e := newSvcEnv(t, func(fsys sys.FS, resp map[string]sys.FakeResp) {
-		status, _ := fsys.ReadFile("/var/log/openvpn-status.log")
-		_ = status
-	})
+	e := newSvcEnv(t, nil)
 	// alice-phone has a live session in the fixture status log
-	if p := e.app.snap.Profiles; len(connected(p)) == 0 {
-		t.Skip("fixture has no connected client")
+	if len(connected(e.app.snap.Profiles)) == 0 {
+		t.Fatal("fixture has no connected client")
 	}
 	e.selectProfile("alice-phone")
 	a := send(e.app, "d")
@@ -143,7 +140,7 @@ func TestApply_LogFailureAfterAllApplied(t *testing.T) {
 	mustContain(t, a.View(), "All 3 change(s) were applied", "disk full")
 }
 
-func TestStalePlan_RefreshesAndReopensPreview(t *testing.T) {
+func TestStalePlan_NeverAutoOpensOrAppliesOnEnter(t *testing.T) {
 	stale := fmt.Errorf("guard: /etc/iptables/rules.v4 changed since the plan was made")
 	f := &fakePlanner{plan: samplePlan(), applyErrs: []error{stale}}
 	a := openPreviewFor(f)
@@ -151,28 +148,63 @@ func TestStalePlan_RefreshesAndReopensPreview(t *testing.T) {
 	if f.snapForces != 1 {
 		t.Errorf("SnapshotForce = %d", f.snapForces)
 	}
-	if len(f.plans) != 2 {
-		t.Errorf("plan was not rebuilt: %v", f.plans)
+	if a.dlg == nil || a.dlg.kind != dlgStale {
+		t.Fatal("expected the review-again step, not a preview")
 	}
-	if a.dlg == nil || a.dlg.kind != dlgPreview {
-		t.Fatal("preview not re-opened")
+	mustContain(t, flat(a.View()), "Something changed on the server — refreshed, please review again",
+		"Server changed — press Enter to review the new plan")
+	if len(f.plans) != 1 {
+		t.Errorf("plan rebuilt before the user asked: %v", f.plans)
 	}
-	mustContain(t, a.View(), "Something changed on the server — refreshed, please review again", "Create profile carol-pad")
-	// second Enter applies the fresh plan
+	// Enter shows the new preview and applies nothing
 	f.applyDone = 3
+	if c := sendCmd(a, "enter"); c != nil {
+		t.Error("enter on the stale step started something")
+	}
+	if f.applies != 1 || len(f.plans) != 2 || a.dlg == nil || a.dlg.kind != dlgPreview {
+		t.Fatalf("applies=%d plans=%v dlg=%v", f.applies, f.plans, a.dlg)
+	}
+	mustContain(t, flat(a.View()), "Something changed on the server", "Create profile carol-pad")
+	// the second, explicit Enter applies the fresh plan
 	drain(a, sendCmd(a, "enter"))
 	if f.applies != 2 {
 		t.Errorf("applies = %d", f.applies)
 	}
 }
 
-func TestStalePlan_RebuildFailsShowsMessage(t *testing.T) {
-	stale := fmt.Errorf("x changed since the plan was made")
-	f := &fakePlanner{plan: samplePlan(), applyErrs: []error{stale}}
+func TestStalePlan_OtherKeyCancels(t *testing.T) {
+	f := &fakePlanner{plan: samplePlan(), applyErrs: []error{errors.New("x changed since the plan was made")}}
 	a := openPreviewFor(f)
-	f.planErr = errBoom
 	drain(a, sendCmd(a, "enter"))
-	mustContain(t, a.View(), "Something changed on the server", "boom")
+	a = send(a, "esc")
+	if a.dlg != nil || len(f.plans) != 1 {
+		t.Errorf("esc: dlg=%v plans=%v", a.dlg, f.plans)
+	}
+}
+
+func TestStalePlan_RebuildFailsShowsMessage(t *testing.T) {
+	f := &fakePlanner{plan: samplePlan(), applyErrs: []error{errors.New("x changed since the plan was made")}}
+	a := openPreviewFor(f)
+	drain(a, sendCmd(a, "enter"))
+	f.planErr = errBoom
+	a = send(a, "enter")
+	mustContain(t, a.View(), "Cannot make a plan", "boom")
+}
+
+func TestStalePlan_RevokeGoesThroughConfirm(t *testing.T) {
+	f := &fakePlanner{plan: model.Plan{Title: "Revoke profile alice-phone", Changes: []model.Change{
+		{Kind: "command", Args: []string{"systemctl", "restart", "openvpn@server"}, Summary: "Restart"}}},
+		applyErrs: []error{errors.New("x changed since the plan was made")}}
+	a := send(fakeApp(f), "2", "d", "y")
+	drain(a, sendCmd(a, "enter"))
+	a = send(a, "enter") // review the new plan: must be the revoke confirm again
+	if a.dlg == nil || a.dlg.kind != dlgConfirm {
+		t.Fatalf("revoke did not return to its confirm: %v", a.dlg)
+	}
+	mustContain(t, flat(a.View()), "Revoke alice-phone? This cannot be undone", "reconnect briefly")
+	if f.applies != 1 {
+		t.Errorf("applies = %d", f.applies)
+	}
 }
 
 func TestStaleText_OnlyWhenNothingDone(t *testing.T) {
@@ -241,7 +273,7 @@ func TestTakeover_DialogShowsLinesTargetsAndNote(t *testing.T) {
 		t.Fatalf("unconvertible client was selectable: plans=%v", f.plans)
 	}
 	a = send(a, "k", "enter")
-	if len(f.plans) != 1 || f.plans[0] != "takeover" || f.lastArgs != nil && len(f.lastArgs) > 0 && f.lastArgs[0] != "alice-phone" {
+	if len(f.plans) != 1 || f.plans[0] != "takeover" || len(f.lastArgs) == 0 || f.lastArgs[0] != "alice-phone" {
 		t.Errorf("plans %v %v", f.plans, f.lastArgs)
 	}
 	mustContain(t, flat(a.View()), "Remove old rule", "lazypivpn's rules sit at the top")
@@ -299,7 +331,7 @@ func TestRepairHooks_PreviewAndApply(t *testing.T) {
 		resp["iptables -w -C FORWARD -i tun0 -j LAZYPIVPN"] = absent()
 	})
 	if !e.app.hooksMissing() {
-		t.Skip("fixture has no limited profile / hook state")
+		t.Fatal("fixture has no limited profile / hook state")
 	}
 	a := send(e.app, "F")
 	if a.dlg == nil || a.dlg.kind != dlgPreview {
@@ -309,5 +341,67 @@ func TestRepairHooks_PreviewAndApply(t *testing.T) {
 	a = send(a, "esc")
 	if a.dlg != nil {
 		t.Error("esc")
+	}
+}
+
+// ---- firewall content in the preview ----
+
+func addLimitedPreview(t *testing.T) (*svcEnv, *app) {
+	t.Helper()
+	e := newSvcEnv(t, nil)
+	a := send(e.app, "l")
+	a = fillLimited(a, "carol-pad", "192.0.2.50", "tcp", "443", "nas")
+	a = send(a, "enter")
+	if a.dlg == nil || a.dlg.kind != dlgPreview {
+		t.Fatalf("no preview\n%s", a.View())
+	}
+	return e, a
+}
+
+func TestPreview_ShowsRestoreRulesBlockDiffAndBackupLine(t *testing.T) {
+	_, a := addLimitedPreview(t)
+	a.h = 400 // see the whole preview
+	v := flat(a.View())
+	mustContain(t, v,
+		"$ iptables-restore --noflush", "rules loaded from stdin:",
+		"| -A LAZYPIVPN -s 10.8.0.3/32 -d 192.0.2.50/32 -p tcp -m multiport --dports 443",
+		"+ -A LAZYPIVPN -s 10.8.0.3/32 -d 192.0.2.50/32", // block diff: new rule added
+		"(lazypivpn block):", "# BEGIN lazypivpn", "# END lazypivpn",
+		"backup → /var/backups/lazypivpn/rules.v4.")
+	// the old rules of the other client are unchanged context, not additions
+	if strings.Contains(v, "+ -A LAZYPIVPN -s 10.8.0.6/32 -d 192.0.2.20/32") {
+		t.Error("unchanged rule shown as an addition")
+	}
+	// backups are one line, not + lines; the file head is not dumped
+	for _, bad := range []string{"+ # Generated by iptables-save", "+ *raw", "+ *filter"} {
+		if strings.Contains(v, bad) {
+			t.Errorf("preview contains %q", bad)
+		}
+	}
+}
+
+func TestPreview_LongPlanScrolls(t *testing.T) {
+	_, a := addLimitedPreview(t)
+	a.h = 20
+	first := a.View()
+	if strings.Contains(first, "backup → /var/backups/lazypivpn/rules.v4.") && strings.Contains(first, "(lazypivpn block)") {
+		t.Fatal("test window too tall: nothing to scroll")
+	}
+	for i := 0; i < 3; i++ {
+		a = send(a, "pgdown")
+	}
+	if a.View() == first {
+		t.Error("pgdown did not scroll")
+	}
+	a = send(a, "pgup", "pgup", "pgup")
+	if a.View() != first {
+		t.Error("pgup did not return")
+	}
+}
+
+func TestLineDiff(t *testing.T) {
+	got := strings.Join(lineDiff([]string{"a", "b", "c"}, []string{"a", "c", "d"}), "|")
+	if got != "  a|- b|  c|+ d" {
+		t.Errorf("diff = %s", got)
 	}
 }

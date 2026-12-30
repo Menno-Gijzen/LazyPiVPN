@@ -34,7 +34,6 @@ const (
 	restartWarning = "All connected clients will reconnect briefly (OpenVPN restart) so the revoked session ends immediately."
 	takeoverNote   = "lazypivpn's rules sit at the top of FORWARD/DOCKER-USER; other hand-written restrictions placed before these lines will no longer apply to this client."
 	applyTimeout   = 5 * time.Minute
-	maxWriteLines  = 12
 )
 
 type dlgKind int
@@ -44,6 +43,7 @@ const (
 	dlgPreview                 // Enter applies, Esc cancels
 	dlgTakeover                // pick a candidate
 	dlgResult                  // outcome, any key closes
+	dlgStale                   // server changed: Enter makes a new plan
 )
 
 type dialog struct {
@@ -57,11 +57,14 @@ type dialog struct {
 	cands   []access.Candidate
 	cur     int
 	failed  bool
+	reopen  func() // dlgStale: Enter re-enters the flow with a fresh plan
+	stale   bool   // preview came from a stale refusal (intro starts with the notice)
 }
 
 type applyDoneMsg struct {
 	plan    model.Plan
 	rebuild func() (model.Plan, error)
+	reopen  func()
 	done    int
 	err     error
 	snap    core.Snapshot
@@ -115,7 +118,8 @@ func (a *app) startRevoke(name string) {
 	if hasRestart(p) {
 		body = append(body, "", styWarn.Render(restartWarning))
 	}
-	a.dlg = &dialog{kind: dlgConfirm, title: "Revoke " + name, body: body, plan: p, rebuild: build}
+	a.dlg = &dialog{kind: dlgConfirm, title: "Revoke " + name, body: body, plan: p, rebuild: build,
+		reopen: func() { a.startRevoke(name) }}
 }
 
 func (a *app) startTakeover() {
@@ -148,6 +152,7 @@ func (a *app) dialogKey(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case dlgConfirm:
 		if k == "y" || k == "Y" {
 			a.openPreview(d.plan, d.rebuild)
+			a.dlg.reopen = d.reopen
 		} else {
 			a.dlg = nil // anything but y cancels
 		}
@@ -192,6 +197,11 @@ func (a *app) dialogKey(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case dlgResult:
 		a.dlg = nil
+	case dlgStale:
+		a.dlg = nil
+		if k == "enter" && d.reopen != nil {
+			d.reopen() // opens a plan/confirm: never applies
+		}
 	}
 	return a, nil
 }
@@ -205,6 +215,19 @@ func (a *app) startApply(d *dialog) tea.Cmd {
 	a.dlg = nil
 	a.gen++ // refreshes started before the apply must not overwrite its result
 	pl, plan, rebuild := a.pl, d.plan, d.rebuild
+	reopen := d.reopen
+	if reopen == nil {
+		intro := d.intro
+		if d.stale && len(intro) >= 2 {
+			intro = intro[2:]
+		}
+		reopen = func() {
+			a.planThenPreview(rebuild, append([]string{styWarn.Render(staleNotice), ""}, intro...)...)
+			if a.dlg != nil && a.dlg.kind == dlgPreview {
+				a.dlg.stale = true
+			}
+		}
+	}
 	run := func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
 		defer cancel()
@@ -212,13 +235,14 @@ func (a *app) startApply(d *dialog) tea.Cmd {
 		rctx, rcancel := context.WithTimeout(context.Background(), fetchTimeout)
 		defer rcancel()
 		s, serr := pl.SnapshotForce(rctx)
-		return applyDoneMsg{plan: plan, rebuild: rebuild, done: done, err: err, snap: s, snapErr: serr}
+		return applyDoneMsg{plan: plan, rebuild: rebuild, reopen: reopen, done: done, err: err, snap: s, snapErr: serr}
 	}
 	return tea.Batch(run, spin())
 }
 
 func (a *app) applyDone(m applyDoneMsg) {
 	a.applying = false
+	a.pendingForce = false
 	a.gen++
 	if m.snapErr == nil {
 		a.takeSnapshot(m.snap)
@@ -230,16 +254,8 @@ func (a *app) applyDone(m applyDoneMsg) {
 	case m.err == nil:
 		a.openResult("Done", false, styConnected.Render(fmt.Sprintf("✓ %s: applied %d change(s) and logged them.", m.plan.Title, m.done)))
 	case m.done == 0 && strings.Contains(m.err.Error(), staleText):
-		if m.rebuild != nil {
-			if p, err := m.rebuild(); err == nil {
-				a.openPreview(p, m.rebuild, styWarn.Render(staleNotice), "")
-				return
-			} else {
-				a.openResult("Review again", true, staleNotice, "", "The plan can no longer be made: "+err.Error())
-				return
-			}
-		}
-		a.openResult("Review again", true, staleNotice)
+		a.dlg = &dialog{kind: dlgStale, title: "Server changed", reopen: m.reopen, failed: true,
+			body: []string{styWarn.Render(staleNotice), "", "Server changed — press Enter to review the new plan (nothing was applied)."}}
 	case m.done >= n: // everything ran; only the change log failed
 		a.openResult("Applied, with a warning", true, fmt.Sprintf("All %d change(s) were applied, but: %v", n, m.err))
 	default:
@@ -303,25 +319,125 @@ func (a *app) modalScroll(title string, body []string, focus int, hint string, s
 	return place(a.w, a.h, box(title, lines, w, len(lines)+2, true))
 }
 
+const (
+	rulesV4      = "/etc/iptables/rules.v4"
+	blockBegin   = "# BEGIN lazypivpn"
+	blockEnd     = "# END lazypivpn"
+	maxCCDLines  = 40
+	changeIndent = "     "
+)
+
+func isBackup(c model.Change) bool {
+	return c.Kind == "write" && strings.HasPrefix(c.Summary, "Back up ")
+}
+
+// block returns the lazypivpn block of a rules.v4 text (markers included).
+func block(s string) []string {
+	var out []string
+	in := false
+	for _, l := range strings.Split(s, "\n") {
+		t := strings.TrimSpace(l)
+		if t == blockBegin {
+			in = true
+		}
+		if in {
+			out = append(out, l)
+		}
+		if t == blockEnd {
+			break
+		}
+	}
+	return out
+}
+
+// lineDiff is a line diff (LCS): "  " unchanged, "- " removed, "+ " added.
+func lineDiff(old, nw []string) []string {
+	m, n := len(old), len(nw)
+	lcs := make([][]int, m+1)
+	for i := range lcs {
+		lcs[i] = make([]int, n+1)
+	}
+	for i := m - 1; i >= 0; i-- {
+		for j := n - 1; j >= 0; j-- {
+			if old[i] == nw[j] {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+	var out []string
+	i, j := 0, 0
+	for i < m || j < n {
+		switch {
+		case i < m && j < n && old[i] == nw[j]:
+			out = append(out, "  "+old[i])
+			i++
+			j++
+		case j < n && (i == m || lcs[i][j+1] >= lcs[i+1][j]):
+			out = append(out, "+ "+nw[j])
+			j++
+		default:
+			out = append(out, "- "+old[i])
+			i++
+		}
+	}
+	return out
+}
+
+func colorDiff(l string) string {
+	switch {
+	case strings.HasPrefix(l, "+ "):
+		return styConnected.Render(l)
+	case strings.HasPrefix(l, "- "):
+		return styErr.Render(l)
+	}
+	return styDim.Render(l)
+}
+
+// oldRulesV4 is the rules.v4 the plan was built from: the content of its backup change.
+func oldRulesV4(p model.Plan) (string, bool) {
+	for _, c := range p.Changes {
+		if isBackup(c) && strings.HasSuffix(c.Summary, rulesV4) {
+			return c.Content, true
+		}
+	}
+	return "", false
+}
+
 func changeLines(p model.Plan) []string {
 	var l []string
 	for i, c := range p.Changes {
 		l = append(l, fmt.Sprintf("%s %s", styBold.Render(fmt.Sprintf("%d.", i+1)), c.Summary))
-		switch c.Kind {
-		case "command":
-			l = append(l, "     "+styDim.Render("$ "+strings.Join(c.Args, " ")))
-		case "write":
-			l = append(l, "     "+styDim.Render("write "+c.Path))
+		switch {
+		case c.Kind == "command":
+			l = append(l, changeIndent+styDim.Render("$ "+strings.Join(c.Args, " ")))
+			if c.Content != "" { // stdin, e.g. the rules iptables-restore loads
+				l = append(l, changeIndent+styDim.Render("rules loaded from stdin:"))
+				for _, x := range strings.Split(strings.TrimRight(c.Content, "\n"), "\n") {
+					l = append(l, changeIndent+styConnected.Render("| "+x))
+				}
+			}
+		case isBackup(c):
+			l = append(l, changeIndent+styDim.Render("backup → "+c.Path))
+		case c.Kind == "write" && c.Path == rulesV4:
+			l = append(l, changeIndent+styDim.Render("write "+c.Path+" (lazypivpn block):"))
+			old, _ := oldRulesV4(p)
+			for _, x := range lineDiff(block(old), block(c.Content)) {
+				l = append(l, changeIndent+colorDiff(x))
+			}
+		case c.Kind == "write":
+			l = append(l, changeIndent+styDim.Render("write "+c.Path))
 			cl := strings.Split(strings.TrimRight(c.Content, "\n"), "\n")
 			for j, x := range cl {
-				if j == maxWriteLines {
-					l = append(l, "     "+styDim.Render(fmt.Sprintf("… %d more lines", len(cl)-maxWriteLines)))
+				if j == maxCCDLines {
+					l = append(l, changeIndent+styDim.Render(fmt.Sprintf("… %d more lines", len(cl)-maxCCDLines)))
 					break
 				}
-				l = append(l, "     "+styConnected.Render("+ "+x))
+				l = append(l, changeIndent+styConnected.Render("+ "+x))
 			}
-		case "delete":
-			l = append(l, "     "+styErr.Render("delete "+c.Path))
+		case c.Kind == "delete":
+			l = append(l, changeIndent+styErr.Render("delete "+c.Path))
 		}
 	}
 	return l
@@ -334,9 +450,11 @@ func (a *app) dialogView() string {
 		return a.modal(d.title, d.body, 0, "y continue to the preview · any other key cancels")
 	case dlgResult:
 		return a.modal(d.title, d.body, 0, "press any key")
+	case dlgStale:
+		return a.modal(d.title, d.body, 0, "Enter review the new plan · any other key cancels")
 	case dlgPreview:
 		body := append(append([]string{}, d.intro...), changeLines(d.plan)...)
-		return a.modalScroll(d.title, body, 0, "enter apply · esc cancel · j/k scroll", &d.scroll)
+		return a.modalScroll(d.title, body, 0, "enter apply · esc cancel · j/k pgup/pgdn scroll", &d.scroll)
 	}
 	// takeover
 	body := []string{styWarn.Render(takeoverNote), ""}

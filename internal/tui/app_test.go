@@ -224,7 +224,10 @@ func TestRefresh_DoesNotStack(t *testing.T) {
 	_, cmd2 := m.Update(tickMsg{})
 	_, cmd3 := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
 	if cmd3 != nil {
-		t.Error("r while in flight must not start another fetch")
+		t.Error("r while in flight must not start another fetch now")
+	}
+	if !a.pendingForce {
+		t.Error("r while in flight must queue one forced refresh")
 	}
 	if cmd2 == nil {
 		t.Error("tick must keep ticking")
@@ -239,6 +242,10 @@ func TestRefresh_DoesNotStack(t *testing.T) {
 	}
 	if calls != 1 || fetchMsgs != 1 {
 		t.Errorf("calls=%d fetchMsgs=%d", calls, fetchMsgs)
+	}
+	_, forcedCmd := m.Update(snapshotMsg{})
+	if forcedCmd == nil || a.pendingForce {
+		t.Error("the queued refresh must start when the current one ends")
 	}
 	m.Update(snapshotMsg{})
 	if a.inflight {
@@ -407,4 +414,26 @@ func TestBar_KeepsHelpAndQuitAt80Cols(t *testing.T) {
 
 func TestConnectedShowsDuration(t *testing.T) {
 	mustContain(t, newTestApp(fixtureSnap()).View(), "2h14m")
+}
+
+func TestRefresh_QueuedForceRunsOnceAfterCurrent(t *testing.T) {
+	normal, forced := 0, 0
+	a := newApp(func(context.Context) (core.Snapshot, error) { normal++; return core.Snapshot{}, nil })
+	a.force = func(context.Context) (core.Snapshot, error) { forced++; return core.Snapshot{}, nil }
+	var m tea.Model = a
+	_, cmd := m.Update(tickMsg{})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")}) // still only one queued
+	msg := runCmd(cmd)
+	_, next := m.Update(msg)
+	if next == nil {
+		t.Fatal("queued force did not start when the refresh completed")
+	}
+	_, after := m.Update(runCmd(next))
+	if after != nil {
+		t.Error("a second forced refresh was started")
+	}
+	if normal != 1 || forced != 1 {
+		t.Errorf("normal=%d forced=%d", normal, forced)
+	}
 }
