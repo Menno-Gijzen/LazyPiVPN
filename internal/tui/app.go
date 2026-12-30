@@ -47,6 +47,8 @@ type app struct {
 	pl         planner
 	form       *form
 	dlg        *dialog
+	env        ClientEnv // scp command / QR (see qr.go)
+	qr         *qrView
 	applying   bool
 	applyTitle string
 	spin       int
@@ -55,9 +57,12 @@ type app struct {
 }
 
 // New returns the root model.
-func New(s *core.Service) tea.Model {
+func New(s *core.Service, opts ...Option) tea.Model {
 	a := newApp(s.Snapshot)
 	a.force, a.pl = s.SnapshotForce, s
+	for _, o := range opts {
+		o(a)
+	}
 	return a
 }
 
@@ -150,6 +155,10 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if a.applying { // keys are ignored while changes are being applied
 		return a, nil
 	}
+	if a.qr != nil { // any key closes the QR view
+		a.qr = nil
+		return a, nil
+	}
 	if a.dlg != nil {
 		return a.dialogKey(m)
 	}
@@ -210,8 +219,10 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "x":
 			name := p.Name
 			a.planThenPreview(func() (model.Plan, error) { return a.pl.PlanRemoveOvpn(name) })
-		default:
-			a.notice = "not yet implemented"
+		case "c":
+			return a, a.startScp(*p)
+		case "q":
+			a.startQR(*p)
 		}
 	}
 	return a, nil
@@ -359,6 +370,9 @@ func (a *app) View() string {
 	}
 	if a.applying {
 		return place(a.w, a.h, styInfo.Render(spinFrames[a.spin%len(spinFrames)]+" Applying "+a.applyTitle+"…")+"\n\n"+styDim.Render("keys are ignored until it finishes"))
+	}
+	if a.qr != nil {
+		return a.qrScreen()
 	}
 	if a.dlg != nil {
 		return a.dialogView()

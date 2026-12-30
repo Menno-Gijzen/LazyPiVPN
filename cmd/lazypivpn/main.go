@@ -59,7 +59,10 @@ func run() error {
 		return err
 	}
 	svc := core.New(cfg, b, fsys, runner, time.Now)
-	_, err = tea.NewProgram(tui.New(svc), tea.WithAltScreen()).Run()
+	_, err = tea.NewProgram(tui.New(svc, tui.WithClientEnv(tui.ClientEnv{
+		SSHTarget: cfg.SSHTarget, InstallUser: b.Paths().InstallUser,
+		LANIP: tui.LocalLANIP, ReadFile: fsys.ReadFile,
+	})), tea.WithAltScreen()).Run()
 	return err
 }
 
