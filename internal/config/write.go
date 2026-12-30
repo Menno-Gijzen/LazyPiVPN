@@ -1,9 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -31,8 +33,15 @@ func DefaultEnvPath() string {
 // place, new keys are appended; comments, blank lines, order and unknown keys stay.
 func RenderEnv(old []byte, updates []Update) ([]byte, error) {
 	for _, u := range updates {
-		if _, ok := lookupKey(u.Key); !ok {
+		k, ok := lookupKey(u.Key)
+		if !ok {
 			return nil, fmt.Errorf("unknown setting %s", u.Key)
+		}
+		if k.ReadOnlyReason != "" {
+			return nil, fmt.Errorf("%s is read-only: %s", u.Key, k.ReadOnlyReason)
+		}
+		if v, set := os.LookupEnv(u.Key); set && v != "" {
+			return nil, fmt.Errorf("%s is read-only: set by the environment; a file change would have no effect", u.Key)
 		}
 		if !safeValue.MatchString(u.Value) {
 			return nil, fmt.Errorf("%s: value %q has characters that cannot be written safely (allowed: letters, digits and @ . _ : , + / -)", u.Key, u.Value)
@@ -60,16 +69,44 @@ func RenderEnv(old []byte, updates []Update) ([]byte, error) {
 	return []byte(strings.Join(lines, "\n") + "\n"), nil
 }
 
+// ErrEnvChanged means the env file differs from the content a preview was built from.
+var ErrEnvChanged = errors.New("env file changed since the preview — review again")
+
+// restoreFile puts the previous content back (a var so tests can make it fail).
+var restoreFile = func(fsys sys.FS, p string, old []byte, mode fs.FileMode, existed bool) error {
+	if !existed {
+		return fsys.Remove(p)
+	}
+	return fsys.WriteFile(p, old, mode)
+}
+
 // WriteEnv applies updates to the env file at p (a path under fsys.Root):
 // atomic write, mode 0600, directory 0700 when it has to be created. The
 // result is loaded again exactly as at startup (including the root ownership
-// check); if that fails the previous content is restored. It returns the
-// reloaded configuration.
+// check); if that fails the previous content and mode are restored. It
+// returns the reloaded configuration.
 func WriteEnv(fsys sys.FS, p string, updates []Update) (Config, Info, error) {
+	return writeEnvImpl(fsys, p, updates, nil, false)
+}
+
+// WriteEnvChecked is WriteEnv, but fails with ErrEnvChanged (writing nothing)
+// when the current file content is not expected.
+func WriteEnvChecked(fsys sys.FS, p string, updates []Update, expected []byte) (Config, Info, error) {
+	return writeEnvImpl(fsys, p, updates, expected, true)
+}
+
+func writeEnvImpl(fsys sys.FS, p string, updates []Update, expected []byte, check bool) (Config, Info, error) {
 	old, err := fsys.ReadFile(p)
 	existed := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Config{}, Info{}, err
+	}
+	if check && !bytes.Equal(old, expected) {
+		return Config{}, Info{}, ErrEnvChanged
+	}
+	oldMode := fs.FileMode(0o600)
+	if fi, err := fsys.Stat(p); err == nil {
+		oldMode = fi.Mode().Perm()
 	}
 	nw, err := RenderEnv(old, updates)
 	if err != nil {
@@ -83,10 +120,8 @@ func WriteEnv(fsys sys.FS, p string, updates []Update) (Config, Info, error) {
 	}
 	c, info, err := LoadInfo(fsys.Root + p)
 	if err != nil {
-		if existed {
-			_ = fsys.WriteFile(p, old, 0o600)
-		} else {
-			_ = fsys.Remove(p)
+		if rerr := restoreFile(fsys, p, old, oldMode, existed); rerr != nil {
+			return Config{}, Info{}, fmt.Errorf("the new settings do not load (%v) and restoring %s failed: %w; the env file may be in a bad state, fix it by hand", err, p, rerr)
 		}
 		return Config{}, Info{}, fmt.Errorf("the new settings do not load (nothing was changed): %w", err)
 	}

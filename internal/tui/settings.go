@@ -246,7 +246,7 @@ func (a *app) submitSettings() {
 	for _, r := range s.rows {
 		olds[r.key.Name] = r.orig
 	}
-	save := a.saveSettings(ups, olds)
+	save := a.saveSettings(ups, olds, old)
 	a.dlg = &dialog{kind: dlgPreview, title: "Save settings", intro: intro, save: save}
 }
 
@@ -296,11 +296,11 @@ func shown(v string) string {
 
 // saveSettings returns the job run after Enter on the preview: write, reload,
 // rebuild the service, refresh. It runs off the UI goroutine and touches no app state.
-func (a *app) saveSettings(ups []config.Update, olds map[string]string) func() tea.Msg {
+func (a *app) saveSettings(ups []config.Update, olds map[string]string, previewed []byte) func() tea.Msg {
 	env, oldPl := *a.sett, a.pl
 	return func() tea.Msg {
 		m := settingsDoneMsg{ups: ups, olds: olds, path: env.Path}
-		cfg, info, err := config.WriteEnv(env.FS, env.Path, ups)
+		cfg, info, err := config.WriteEnvChecked(env.FS, env.Path, ups, previewed)
 		if err != nil {
 			m.err = err
 			return m

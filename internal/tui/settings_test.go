@@ -252,13 +252,24 @@ func TestSettings_WriteFailureShowsErrorAndKeepsForm(t *testing.T) {
 	a := send(e.app, "s")
 	a = editRow(t, a, "LAZYPIVPN_SSH_TARGET", "pi@192.0.2.77")
 	a = send(a, "enter")
-	// make the target unwritable: a directory where the file should be
-	_ = os.Remove(e.fsys.Root + settingsPath)
-	_ = os.MkdirAll(e.fsys.Root+settingsPath, 0o755)
+	// the file stays readable but its directory is read-only: the write itself fails
+	dir := e.fsys.Root + "/etc/lazypivpn"
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	if f, err := os.CreateTemp(dir, "probe"); err == nil {
+		f.Close()
+		t.Skip("directory permissions are not enforced (running as root?)")
+	}
 	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	drain(a, cmd)
 	if a.dlg == nil || !a.dlg.failed {
 		t.Fatalf("expected a failure dialog, got %+v", a.dlg)
+	}
+	mustContain(t, a.View(), "Nothing was changed")
+	if got := fileText(t, e); got != settingsSeed {
+		t.Errorf("file changed: %q", got)
 	}
 	if a.pl != e.svc {
 		t.Error("service replaced after failed write")
@@ -266,5 +277,38 @@ func TestSettings_WriteFailureShowsErrorAndKeepsForm(t *testing.T) {
 	a = send(a, "x")
 	if a.set == nil {
 		t.Error("form should stay open after a failed write")
+	}
+}
+
+func TestSettings_SaveAbortsWhenFileChangedSincePreview(t *testing.T) {
+	e := newSettingsEnv(t, settingsSeed, nil)
+	a := send(e.app, "s")
+	a = editRow(t, a, "LAZYPIVPN_SSH_TARGET", "pi@192.0.2.77")
+	a = send(a, "enter")
+	edited := settingsSeed + "# hand edit\n"
+	if err := e.fsys.WriteFile(settingsPath, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	drain(a, cmd)
+	mustContain(t, a.View(), "env file changed since the preview — review again")
+	if got := fileText(t, e); got != edited {
+		t.Errorf("file overwritten: %q", got)
+	}
+	if a.pl != e.svc {
+		t.Error("service replaced")
+	}
+}
+
+func TestSettings_ReadOnlyRowNeverBecomesUpdate(t *testing.T) {
+	e := newSettingsEnv(t, settingsSeed, nil)
+	a := send(e.app, "s")
+	for i := range a.set.rows {
+		if a.set.rows[i].key.Name == "LAZYPIVPN_CHAIN" {
+			a.set.rows[i].f.val = "OTHER"
+		}
+	}
+	if ups, ok := a.set.validate(); !ok || len(ups) != 0 {
+		t.Fatalf("ups=%v ok=%v", ups, ok)
 	}
 }

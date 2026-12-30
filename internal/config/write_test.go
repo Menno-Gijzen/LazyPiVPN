@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,4 +176,82 @@ func TestValidateValue(t *testing.T) {
 	if err := ValidateValue("LAZYPIVPN_BACKEND", "pivpn"); err != nil {
 		t.Error(err)
 	}
+}
+
+func TestWriteEnv_RollbackRestoresModeAndSaysSo(t *testing.T) {
+	clearEnv(t)
+	fsys := sys.FS{Root: t.TempDir()}
+	const p = "/x/.env"
+	old := "LAZYPIVPN_UNIT=openvpn@server\n"
+	_ = fsys.WriteFile(p, []byte(old), 0o640)
+	_, _, err := WriteEnv(fsys, p, []Update{{"LAZYPIVPN_CCD_DIR", "relative/dir"}})
+	if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("err = %v", err)
+	}
+	fi, _ := os.Stat(fsys.Root + p)
+	if b, _ := os.ReadFile(fsys.Root + p); string(b) != old || fi.Mode().Perm() != 0o640 {
+		t.Errorf("not restored: %q %o", b, fi.Mode().Perm())
+	}
+}
+
+func TestWriteEnv_RollbackFailureIsReported(t *testing.T) {
+	clearEnv(t)
+	boom := errors.New("disk on fire")
+	oldRestore := restoreFile
+	restoreFile = func(sys.FS, string, []byte, fs.FileMode, bool) error { return boom }
+	t.Cleanup(func() { restoreFile = oldRestore })
+	fsys := sys.FS{Root: t.TempDir()}
+	const p = "/x/.env"
+	_ = fsys.WriteFile(p, []byte("LAZYPIVPN_UNIT=openvpn@server\n"), 0o600)
+	_, _, err := WriteEnv(fsys, p, []Update{{"LAZYPIVPN_CCD_DIR", "relative/dir"}})
+	if err == nil || strings.Contains(err.Error(), "nothing was changed") ||
+		!strings.Contains(err.Error(), "restoring "+p+" failed") || !errors.Is(err, boom) ||
+		!strings.Contains(err.Error(), "bad state") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWriteEnv_ReadOnlyKeys(t *testing.T) {
+	clearEnv(t)
+	if _, err := RenderEnv(nil, []Update{{"LAZYPIVPN_CHAIN", "OTHER"}}); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Errorf("chain: %v", err)
+	}
+	t.Setenv("LAZYPIVPN_UNIT", "openvpn@env")
+	if _, err := RenderEnv(nil, []Update{{"LAZYPIVPN_UNIT", "openvpn@x"}}); err == nil || !strings.Contains(err.Error(), "environment") {
+		t.Errorf("env key: %v", err)
+	}
+	fsys := sys.FS{Root: t.TempDir()}
+	if _, _, err := WriteEnv(fsys, "/a/.env", []Update{{"LAZYPIVPN_CHAIN", "OTHER"}}); err == nil {
+		t.Error("WriteEnv accepted CHAIN")
+	}
+	if _, err := os.Stat(fsys.Root + "/a/.env"); err == nil {
+		t.Error("file created despite error")
+	}
+}
+
+func TestWriteEnvChecked_RefusesChangedFile(t *testing.T) {
+	clearEnv(t)
+	fsys := sys.FS{Root: t.TempDir()}
+	const p = "/x/.env"
+	_ = fsys.WriteFile(p, []byte("LAZYPIVPN_UNIT=a\n"), 0o600)
+	_, _, err := WriteEnvChecked(fsys, p, []Update{{"LAZYPIVPN_UNIT", "b"}}, []byte("LAZYPIVPN_UNIT=z\n"))
+	if !errors.Is(err, ErrEnvChanged) {
+		t.Fatalf("err = %v", err)
+	}
+	if b, _ := os.ReadFile(fsys.Root + p); string(b) != "LAZYPIVPN_UNIT=a\n" {
+		t.Errorf("written: %q", b)
+	}
+}
+
+func TestValidateValue_NoLeadingDash(t *testing.T) {
+	for k, v := range map[string]string{"LAZYPIVPN_UNIT": "--help", "LAZYPIVPN_SSH_TARGET": "-F@host"} {
+		if ValidateValue(k, v) == nil {
+			t.Errorf("%s=%q accepted", k, v)
+		}
+	}
+	if ValidateValue("LAZYPIVPN_SSH_TARGET", "pi@-host") != nil {
+		// host part also must start alphanumeric
+		return
+	}
+	t.Error("host with leading dash accepted")
 }

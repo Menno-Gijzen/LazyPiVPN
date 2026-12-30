@@ -38,8 +38,8 @@ var (
 )
 
 var (
-	unitRe  = regexp.MustCompile(`^[A-Za-z0-9@._-]+$`)
-	sshRe   = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.:_-]+$`)
+	unitRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@._-]*$`)
+	sshRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.:_-]*$`)
 	chainRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,24}$`)
 )
 

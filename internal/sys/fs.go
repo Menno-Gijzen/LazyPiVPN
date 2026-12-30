@@ -56,5 +56,11 @@ func (f FS) WriteFile(p string, b []byte, perm fs.FileMode) error {
 		cleanup()
 		return err
 	}
-	return nil
+	// make the rename durable (power cut on an SD card)
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
