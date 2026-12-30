@@ -84,7 +84,7 @@ func TestApply_NoDoubleApplyAndKeysIgnored(t *testing.T) {
 
 func TestRevoke_ConfirmText(t *testing.T) {
 	f := &fakePlanner{plan: model.Plan{Title: "Revoke profile alice-phone", Changes: []model.Change{
-		{Kind: "command", Args: []string{"pivpn", "revoke", "-n", "alice-phone", "-y"}, Summary: "Revoke profile alice-phone with pivpn"}}}}
+		{Kind: "command", Args: []string{"pivpn", "revoke", "-y", "alice-phone"}, Summary: "Revoke profile alice-phone with pivpn"}}}}
 	a := send(fakeApp(f), "2", "d")
 	mustContain(t, a.View(),
 		"Revoke alice-phone? This cannot be undone: the certificate is revoked and the device can no longer connect.")

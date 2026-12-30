@@ -145,7 +145,7 @@ func TestPlanRevoke_RemovesRulesAndCCD(t *testing.T) {
 	if got := kinds(p); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("order:\n%s", strings.Join(got, "\n"))
 	}
-	if strings.Join(p.Changes[0].Args, " ") != "pivpn revoke -n guest-tablet -y" {
+	if strings.Join(p.Changes[0].Args, " ") != "pivpn revoke -y guest-tablet" {
 		t.Errorf("argv %v", p.Changes[0].Args)
 	}
 	if strings.Join(p.Changes[4].Args, " ") != "iptables-restore --test" || strings.Join(p.Changes[5].Args, " ") != "iptables-restore --noflush" {

@@ -87,7 +87,7 @@ func TestCommands(t *testing.T) {
 	if got, want := b.AddCommand("alice-phone", 1080), []string{"pivpn", "add", "-n", "alice-phone", "nopass", "-d", "1080"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("add = %v", got)
 	}
-	if got, want := b.RevokeCommand("alice-phone"), []string{"pivpn", "revoke", "-n", "alice-phone", "-y"}; !reflect.DeepEqual(got, want) {
+	if got, want := b.RevokeCommand("alice-phone"), []string{"pivpn", "revoke", "-y", "alice-phone"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("revoke = %v", got)
 	}
 }

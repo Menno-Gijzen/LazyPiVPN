@@ -102,6 +102,11 @@ func (p *PiVPN) AddCommand(name string, days int) []string {
 	return []string{"pivpn", "add", "-n", name, "nopass", "-d", strconv.Itoa(days)}
 }
 
+// RevokeCommand builds the revoke argv. PiVPN's OpenVPN revoke (removeOVPN.sh)
+// takes certificate names positionally and treats "-n" as a name; only
+// "pivpn add" takes -n. The name is therefore passed positionally, which is
+// safe only because core.ValidateName requires it to start with a letter or
+// digit, so it can never be read as an option.
 func (p *PiVPN) RevokeCommand(name string) []string {
-	return []string{"pivpn", "revoke", "-n", name, "-y"}
+	return []string{"pivpn", "revoke", "-y", name}
 }
