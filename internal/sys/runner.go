@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Runner executes external commands.
@@ -45,15 +46,23 @@ func IsExit(err error) bool {
 	return errors.As(err, &ee) || errors.As(err, &fe)
 }
 
-// ExecRunner runs real commands, returning combined output.
+// ExecRunner runs real commands, returning combined output. Each command
+// runs in its own process group, so a terminal hang-up or ^C (sent to the
+// terminal's foreground group) never reaches pivpn or iptables mid-run.
 type ExecRunner struct{}
 
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd
+}
+
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	return command(ctx, name, args...).CombinedOutput()
 }
 
 func (ExecRunner) RunStdin(ctx context.Context, stdin string, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := command(ctx, name, args...)
 	cmd.Stdin = strings.NewReader(stdin)
 	return cmd.CombinedOutput()
 }

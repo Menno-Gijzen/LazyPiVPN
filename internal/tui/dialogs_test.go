@@ -6,6 +6,9 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"lazypivpn/internal/access"
 	"lazypivpn/internal/model"
@@ -403,5 +406,91 @@ func TestLineDiff(t *testing.T) {
 	got := strings.Join(lineDiff([]string{"a", "b", "c"}, []string{"a", "c", "d"}), "|")
 	if got != "  a|- b|  c|+ d" {
 		t.Errorf("diff = %s", got)
+	}
+}
+
+func isQuit(c tea.Cmd) bool {
+	if c == nil {
+		return false
+	}
+	_, ok := c().(tea.QuitMsg)
+	return ok
+}
+
+// I3: while an apply runs, ctrl+c and Q only show "applying — please wait".
+func TestApply_QuitKeysIgnoredWhileApplying(t *testing.T) {
+	f := &fakePlanner{plan: samplePlan(), applyDone: 3}
+	a := openPreviewFor(f)
+	cmd := sendCmd(a, "enter")
+	for _, k := range []tea.KeyMsg{{Type: tea.KeyCtrlC}, {Type: tea.KeyRunes, Runes: []rune("Q")}} {
+		if _, c := a.Update(k); c != nil {
+			t.Fatalf("%s during apply returned a command", k)
+		}
+	}
+	mustContain(t, a.View(), "applying — please wait")
+	drain(a, cmd)
+	if a.applying || f.applies != 1 {
+		t.Fatalf("applying=%v applies=%d", a.applying, f.applies)
+	}
+	if strings.Contains(a.View(), "please wait") {
+		t.Error("wait note left after the apply")
+	}
+	// afterwards the keys quit again (the result dialog closes on any key first)
+	a.dlg = nil
+	if _, c := a.Update(tea.KeyMsg{Type: tea.KeyCtrlC}); !isQuit(c) {
+		t.Error("ctrl+c does not quit when idle")
+	}
+}
+
+// I3: SIGINT/SIGTERM/SIGHUP (SignalMsg) quit when idle; during an apply the
+// quit waits until the apply is done.
+func TestSignal_DeferredDuringApply(t *testing.T) {
+	f := &fakePlanner{plan: samplePlan(), applyDone: 3}
+	idle := fakeApp(f)
+	if _, c := idle.Update(SignalMsg{}); !isQuit(c) {
+		t.Fatal("signal does not quit when idle")
+	}
+	a := openPreviewFor(f)
+	cmd := sendCmd(a, "enter")
+	if _, c := a.Update(SignalMsg{}); c != nil {
+		t.Fatal("signal acted during apply")
+	}
+	mustContain(t, a.View(), "applying — please wait")
+	// finish the apply by hand to see the command the result produces
+	var done tea.Msg
+	for _, c := range cmd().(tea.BatchMsg) {
+		if m, ok := c().(applyDoneMsg); ok {
+			done = m
+			break
+		}
+	}
+	if done == nil {
+		t.Fatal("no applyDoneMsg")
+	}
+	if _, c := a.Update(done); !isQuit(c) {
+		t.Fatal("no quit after the apply finished")
+	}
+	if f.applies != 1 {
+		t.Errorf("applies=%d", f.applies)
+	}
+}
+
+// I3: WaitApply (main, after the program ended) blocks until a running apply returns.
+func TestWaitApply_BlocksUntilApplyDone(t *testing.T) {
+	f := &fakePlanner{plan: samplePlan(), applyDone: 3}
+	a := openPreviewFor(f)
+	cmd := sendCmd(a, "enter")
+	waited := make(chan struct{})
+	go func() { WaitApply(a); close(waited) }()
+	select {
+	case <-waited:
+		t.Fatal("WaitApply returned before the apply ran")
+	case <-time.After(50 * time.Millisecond):
+	}
+	drain(a, cmd)
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("WaitApply did not return after the apply")
 	}
 }

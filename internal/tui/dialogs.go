@@ -33,7 +33,6 @@ const (
 	staleNotice    = "Something changed on the server — refreshed, please review again"
 	restartWarning = "All connected clients will reconnect briefly (OpenVPN restart) so the revoked session ends immediately."
 	takeoverNote   = "lazypivpn's rules sit at the top of FORWARD/DOCKER-USER; other hand-written restrictions placed before these lines will no longer apply to this client."
-	applyTimeout   = 5 * time.Minute
 )
 
 type dlgKind int
@@ -232,10 +231,13 @@ func (a *app) startApply(d *dialog) tea.Cmd {
 			}
 		}
 	}
+	wg := a.applyWG
+	wg.Add(1)
 	run := func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
-		defer cancel()
-		done, err := pl.Apply(ctx, plan)
+		defer wg.Done()
+		// No deadline: killing pivpn or easy-rsa halfway would leave a
+		// half-made profile. A hung command needs a kill from another shell.
+		done, err := pl.Apply(context.Background(), plan)
 		rctx, rcancel := context.WithTimeout(context.Background(), fetchTimeout)
 		defer rcancel()
 		s, serr := pl.SnapshotForce(rctx)
@@ -252,7 +254,9 @@ func (a *app) startSave(d *dialog) tea.Cmd {
 	a.applying, a.applyTitle, a.spin = true, "settings", 0
 	a.dlg = nil
 	a.gen++
-	return tea.Batch(d.save, spin())
+	wg, save := a.applyWG, d.save
+	wg.Add(1)
+	return tea.Batch(func() tea.Msg { defer wg.Done(); return save() }, spin())
 }
 
 func (a *app) applyDone(m applyDoneMsg) {

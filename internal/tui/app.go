@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -26,6 +27,14 @@ type snapshotMsg struct {
 }
 
 type tickMsg struct{}
+
+// SignalMsg reports SIGINT, SIGTERM or SIGHUP (main delivers them; Bubble
+// Tea's own handler is off). Outside an apply the program quits; during an
+// apply the quit waits until the apply has finished, so a plan is never cut
+// off halfway.
+type SignalMsg struct{}
+
+const applyWait = "applying — please wait"
 
 type app struct {
 	fetch    func(context.Context) (core.Snapshot, error)
@@ -54,6 +63,11 @@ type app struct {
 	applying   bool
 	applyTitle string
 	spin       int
+	applyWG    *sync.WaitGroup // running applies/saves; see WaitApply
+	// waitNote: quit was asked for during an apply (shown, ignored).
+	waitNote bool
+	// quitAfterApply: a signal arrived during an apply; quit when it ends.
+	quitAfterApply bool
 	// gen invalidates refreshes that started before an apply finished.
 	gen int
 }
@@ -69,7 +83,7 @@ func New(s *core.Service, opts ...Option) tea.Model {
 }
 
 func newApp(fetch func(context.Context) (core.Snapshot, error)) *app {
-	return &app{fetch: fetch, force: fetch, focus: 2, now: time.Now}
+	return &app{fetch: fetch, force: fetch, focus: 2, now: time.Now, applyWG: &sync.WaitGroup{}}
 }
 
 func (a *app) Init() tea.Cmd { return tea.Batch(a.startFetch(false), tick()) }
@@ -114,10 +128,18 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.pendingForce = false
 			return a, a.startFetch(true)
 		}
+	case SignalMsg:
+		if a.applying {
+			a.waitNote, a.quitAfterApply = true, true
+			return a, nil
+		}
+		return a, tea.Quit
 	case applyDoneMsg:
 		a.applyDone(m)
+		return a, a.afterApply()
 	case settingsDoneMsg:
 		a.settingsDone(m)
+		return a, a.afterApply()
 	case spinMsg:
 		if a.applying {
 			a.spin++
@@ -127,6 +149,24 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.key(m)
 	}
 	return a, nil
+}
+
+// afterApply ends the apply state: quit if a signal arrived meanwhile.
+func (a *app) afterApply() tea.Cmd {
+	a.waitNote = false
+	if a.quitAfterApply {
+		return tea.Quit
+	}
+	return nil
+}
+
+// WaitApply blocks until every apply or settings save the model (as
+// returned by tea.Program.Run) started has finished. main calls it after
+// the program ends, so a terminal hang-up never cuts a plan off halfway.
+func WaitApply(m tea.Model) {
+	if a, ok := m.(*app); ok && a.applyWG != nil {
+		a.applyWG.Wait()
+	}
 }
 
 // takeSnapshot installs a fresh snapshot and keeps the same profiles selected.
@@ -153,11 +193,14 @@ func (a *app) takeSnapshot(snap core.Snapshot) {
 
 func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	k := m.String()
+	if a.applying { // keys are ignored while changes are being applied
+		if k == "ctrl+c" || k == "Q" {
+			a.waitNote = true
+		}
+		return a, nil
+	}
 	if k == "ctrl+c" {
 		return a, tea.Quit
-	}
-	if a.applying { // keys are ignored while changes are being applied
-		return a, nil
 	}
 	if a.qr != nil { // any key closes the QR view
 		a.qr = nil
@@ -385,7 +428,11 @@ func (a *app) View() string {
 		return a.helpView()
 	}
 	if a.applying {
-		return place(a.w, a.h, styInfo.Render(spinFrames[a.spin%len(spinFrames)]+" Applying "+a.applyTitle+"…")+"\n\n"+styDim.Render("keys are ignored until it finishes"))
+		note := styDim.Render("keys are ignored until it finishes")
+		if a.waitNote {
+			note = styWarn.Render(applyWait) + "\n" + note
+		}
+		return place(a.w, a.h, styInfo.Render(spinFrames[a.spin%len(spinFrames)]+" Applying "+a.applyTitle+"…")+"\n\n"+note)
 	}
 	if a.qr != nil {
 		return a.qrScreen()

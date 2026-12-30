@@ -1,8 +1,11 @@
 package sys
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -41,5 +44,21 @@ func TestFS_WriteFile_DirSyncBestEffort(t *testing.T) {
 	}
 	if b, _ := f.ReadFile("/etc/x"); string(b) != "new" || !called {
 		t.Fatalf("got %q, dir sync called %v", b, called)
+	}
+}
+
+// ExecRunner children get their own process group (terminal signals go to
+// the foreground group only).
+func TestExecRunner_OwnProcessGroup(t *testing.T) {
+	out, err := ExecRunner{}.Run(context.Background(), "sh", "-c", `ps -o pgid= -p $$`)
+	if err != nil {
+		t.Skipf("ps unavailable: %v", err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("pgid %q: %v", out, err)
+	}
+	if child == syscall.Getpgrp() {
+		t.Fatalf("child runs in our process group %d", child)
 	}
 }

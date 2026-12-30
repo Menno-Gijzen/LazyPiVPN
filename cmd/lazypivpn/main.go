@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -91,9 +93,25 @@ func run() error {
 			}
 		}
 	}
-	_, err = tea.NewProgram(tui.New(svc, tui.WithClientEnv(env), tui.WithSettings(tui.SettingsEnv{
+	// Signals are ours, not Bubble Tea's: SIGINT/SIGTERM/SIGHUP quit the UI,
+	// except while a plan is being applied — then the quit waits until the
+	// apply has finished (tui.SignalMsg). Staying registered until main
+	// returns keeps them from killing the process mid-plan.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	p := tea.NewProgram(tui.New(svc, tui.WithClientEnv(env), tui.WithSettings(tui.SettingsEnv{
 		FS: fsys, Cfg: cfg, Info: info, Path: envPath, Reload: build,
-	})), tea.WithAltScreen()).Run()
+	})), tea.WithAltScreen(), tea.WithoutSignalHandler())
+	go func() {
+		for range sigs {
+			p.Send(tui.SignalMsg{}) // no-op once the program has ended
+		}
+	}()
+	m, err := p.Run()
+	// The UI can end while an apply still runs (e.g. the terminal went away
+	// and input failed): let the plan finish before the process exits.
+	tui.WaitApply(m)
 	return err
 }
 
