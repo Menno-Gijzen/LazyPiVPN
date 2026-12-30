@@ -34,7 +34,7 @@ func fillLimited(a *app, name, ip, proto, ports, label string) *app {
 func TestLimitedForm_InvalidTargetBlocksSubmit(t *testing.T) {
 	f := &fakePlanner{plan: samplePlan()}
 	a := send(fakeApp(f), "l")
-	a = fillLimited(a, "carol-pad", "192.0.2.50", "", "443", "nas")
+	a = fillLimited(a, "carol-pad", "192.0.2.50", "icmp", "443", "nas")
 	a = send(a, "enter")
 	if a.form == nil || a.dlg != nil {
 		t.Fatal("invalid target must keep the form open")
@@ -47,11 +47,11 @@ func TestLimitedForm_InvalidTargetBlocksSubmit(t *testing.T) {
 
 func TestForm_NoPlanWhileErrors_Various(t *testing.T) {
 	for name, tc := range map[string]struct{ name, ip, proto, ports, want string }{
-		"bad ip":        {"carol-pad", "999.1.1.1", "", "", "not an IPv4 address"},
-		"bad port":      {"carol-pad", "192.0.2.50", "tcp", "70000", "is not a port"},
-		"duplicate":     {"alice-phone", "192.0.2.50", "", "", "already exists"},
-		"bad name":      {"-nope", "192.0.2.50", "", "", "name must be"},
-		"ports no prot": {"carol-pad", "192.0.2.50", "", "80", "protocol must be"},
+		"bad ip":         {"carol-pad", "999.1.1.1", "", "", "not an IPv4 address"},
+		"bad port":       {"carol-pad", "192.0.2.50", "tcp", "70000", "is not a port"},
+		"duplicate":      {"alice-phone", "192.0.2.50", "", "", "already exists"},
+		"bad name":       {"-nope", "192.0.2.50", "", "", "name must be"},
+		"ports bad prot": {"carol-pad", "192.0.2.50", "icmp", "80", "protocol must be"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakePlanner{plan: samplePlan()}
@@ -180,5 +180,58 @@ func TestForm_EscCancels(t *testing.T) {
 	a := send(fakeApp(f), "l", "esc")
 	if a.form != nil || len(f.plans) != 0 {
 		t.Error("esc did not cancel")
+	}
+}
+
+func formText(a *app) string {
+	lines, _ := a.form.view()
+	return strings.Join(lines, "\n")
+}
+
+func TestLimitedForm_TargetBlocksHaveHeadersAndSeparator(t *testing.T) {
+	a := send(fakeApp(&fakePlanner{plan: samplePlan()}), "l")
+	a = fillLimited(a, "dave", "192.0.2.10", "tcp", "443", "")
+	a = send(a, "tab") // + add target
+	a = send(a, "enter")
+	txt := formText(a)
+	mustContain(t, txt, "Target 1", "Target 2")
+	i1, i2 := strings.Index(txt, "Target 1"), strings.Index(txt, "Target 2")
+	if i1 < 0 || i2 < i1 || !strings.Contains(txt[i1:i2], "\n\n") {
+		t.Errorf("no blank separator between target blocks:\n%s", txt)
+	}
+}
+
+func TestLimitedForm_PortsPlaceholder(t *testing.T) {
+	a := send(fakeApp(&fakePlanner{plan: samplePlan()}), "l")
+	mustContain(t, formText(a), "e.g. 443,8443,22 (empty = all ports)", "tcp/udp (empty = any; tcp if ports given)")
+	a = fillLimited(a, "dave", "192.0.2.10", "", "443", "")
+	txt := formText(a)
+	if strings.Contains(txt, "e.g. 443,8443,22") {
+		t.Errorf("placeholder shown with ports filled:\n%s", txt)
+	}
+}
+
+func TestLimitedForm_BlankProtoWithPortsDefaultsToTCP(t *testing.T) {
+	f := &fakePlanner{plan: samplePlan()}
+	a := send(fakeApp(f), "l")
+	a = fillLimited(a, "dave", "192.0.2.10", "", "443, 8443 ,22", "")
+	fm := a.form
+	a = send(a, "enter")
+	if len(f.plans) != 1 {
+		t.Fatalf("plans=%v form err=%q", f.plans, fm.err)
+	}
+	ts := f.lastArgs[3].([]model.Target)
+	if ts[0].Proto != "tcp" || len(ts[0].Ports) != 3 {
+		t.Errorf("targets %+v", ts)
+	}
+	if fm.targets[0].proto.val != "tcp" {
+		t.Errorf("proto field = %q", a.form.targets[0].proto.val)
+	}
+}
+
+func TestParsePorts_SpacesAroundCommas(t *testing.T) {
+	got, err := parsePorts("443, 8443 ,22")
+	if err != nil || len(got) != 3 || got[0] != 443 || got[1] != 8443 || got[2] != 22 {
+		t.Errorf("got %v %v", got, err)
 	}
 }

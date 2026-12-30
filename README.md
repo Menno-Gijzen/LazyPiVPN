@@ -98,7 +98,7 @@ Layout: Server, Profiles and Connected panels on the left; details of the select
 | `tab`, `1` `2` `3` | Switch focus / jump to panel |
 | `j` / `k`, arrows | Move selection |
 | `a` | Add a full-access profile |
-| `l` | Add a limited profile (targets: IP, optional ports and tcp/udp) |
+| `l` | Add a limited profile (targets: IP, optional comma-separated ports like `443,8443,22`, tcp/udp; tcp is assumed when ports are given) |
 | `e` | Edit access of the selected profile |
 | `d` | Revoke the selected profile (confirmation required) |
 | `c` | Show/copy the `scp` command for the profile's `.ovpn` |

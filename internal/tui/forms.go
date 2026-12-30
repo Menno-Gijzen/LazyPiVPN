@@ -298,6 +298,9 @@ func (f *form) validate(pl planner) func() (model.Plan, error) {
 				bad(&r.ports, err.Error())
 				continue
 			}
+			if len(ports) > 0 && strings.TrimSpace(r.proto.val) == "" {
+				r.proto.val = "tcp"
+			}
 			t := model.Target{IP: ip, Proto: strings.ToLower(strings.TrimSpace(r.proto.val)), Ports: ports, Label: strings.TrimSpace(r.label.val)}
 			if err := access.ValidateTarget(t); err != nil {
 				bad(targetFieldFor(r, err), err.Error())
@@ -382,17 +385,33 @@ func (f *form) view() (lines []string, focus int) {
 		lines = append(lines, "", styBold.Render(" Targets"))
 		for i := range f.targets {
 			r := &f.targets[i]
+			rowFocused := focused(&r.ip) || focused(&r.proto) || focused(&r.ports) || focused(&r.label)
+			head := styBold.Render(fmt.Sprintf(" Target %d", i+1))
+			if rowFocused {
+				head = styKey.Render(fmt.Sprintf(" ▸ Target %d", i+1))
+			}
+			lines = append(lines, "", head)
 			for _, p := range []struct {
-				fl  *field
-				lab string
-			}{{&r.ip, "IP"}, {&r.proto, "proto"}, {&r.ports, "ports"}, {&r.label, "label"}} {
+				fl   *field
+				lab  string
+				hint string
+			}{
+				{&r.ip, "IP", ""},
+				{&r.proto, "Proto", "tcp/udp (empty = any; tcp if ports given)"},
+				{&r.ports, "Ports", "e.g. 443,8443,22 (empty = all ports)"},
+				{&r.label, "Label", ""},
+			} {
 				if focused(p.fl) {
 					focus = len(lines)
 				}
-				lines = append(lines, fmt.Sprintf(" %s %s %s", styDim.Render(fmt.Sprintf("%d", i+1)),
-					styLabel.Render(fmt.Sprintf("%-6s", p.lab)), input(*p.fl, focused(p.fl))))
+				l := "    " + styLabel.Render(fmt.Sprintf("%-6s", p.lab)) + " " + input(*p.fl, focused(p.fl))
+				if p.hint != "" && p.fl.val == "" {
+					l += " " + styDim.Render(p.hint)
+				}
+				lines = append(lines, l)
 			}
 		}
+		lines = append(lines, "")
 		addLine := "  + add target"
 		if sl[f.cursor].add {
 			focus = len(lines)
