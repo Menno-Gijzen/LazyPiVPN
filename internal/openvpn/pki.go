@@ -14,6 +14,7 @@ import (
 // Cert is one client certificate known to the easy-rsa PKI.
 type Cert struct {
 	Name                        string
+	Serial                      string // hex, as in index.txt
 	Revoked                     bool
 	RevokedAt, Expires, Created time.Time
 }
@@ -39,7 +40,7 @@ func ReadPKI(fsys sys.FS, pkiDir, serverCertName string) ([]Cert, error) {
 		if name == "" || name == serverCertName {
 			continue
 		}
-		c := Cert{Name: name, Revoked: f[0] == "R"}
+		c := Cert{Name: name, Serial: f[3], Revoked: f[0] == "R"}
 		if c.Expires, err = parseIndexTime(f[1]); err != nil {
 			return nil, fmt.Errorf("pki index %s: expiry: %w", name, err)
 		}

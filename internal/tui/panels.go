@@ -110,6 +110,9 @@ func profileRow(p model.Profile) string {
 }
 
 func limitedTag(p model.Profile) string {
+	if p.LimitsOff {
+		return " " + styErr.Render("[NOT limited]")
+	}
 	if p.Access.Limited {
 		return " " + styLimited.Render("[limited]")
 	}

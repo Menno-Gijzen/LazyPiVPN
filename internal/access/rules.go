@@ -163,7 +163,10 @@ func RulesFor(chain, inChain, name string, ip netip.Addr, a model.Access, piAddr
 		}
 	}
 	src := ip.String() + "/32"
-	ct := []string{"-s", src, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"}
+	// Only replies to connections made to the client. What the client itself
+	// opened must match a target below on every packet, so connections that
+	// were open before a limit was set (or a target removed) stop working.
+	ct := []string{"-s", src, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "--ctdir", "REPLY", "-j", "ACCEPT"}
 	rules := []Rule{
 		{Chain: chain, Spec: ct},
 		{Chain: inChain, Spec: append([]string(nil), ct...)},

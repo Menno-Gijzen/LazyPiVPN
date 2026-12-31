@@ -63,6 +63,8 @@ type state struct {
 	rulesV4   []byte
 	accessErr error
 	crl       crlState
+	// limitsStale: the rules.v4 block differs from what the state calls for.
+	limitsStale bool
 }
 
 // Service builds plans and applies them.
@@ -311,11 +313,15 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 	snap.UsedIPs = st.usedIPs()
 
 	// Pi addresses (targets on these go to the input chain)
+	addrsKnown := false
 	if ipOut, err := s.r.Run(ctx, "ip", "-4", "-o", "addr", "show"); err != nil {
 		warn("cannot list the Pi's addresses (%v): targets on the Pi may be filed wrongly", err)
 	} else {
 		st.piAddrs = parseAddrs(ipOut)
+		addrsKnown = len(st.piAddrs) > 0
 	}
+	snap.Warnings = append(snap.Warnings, s.checkLimits(st, addrsKnown)...)
+	snap.Profiles = append([]model.Profile(nil), st.profiles...) // with LimitsOff
 
 	// hooks
 	st.hooks, st.hooksErr = access.HookState(ctx, s.r, s.cfg.Chain, s.inChain(), st.dev)

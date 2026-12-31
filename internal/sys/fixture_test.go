@@ -53,3 +53,23 @@ func TestFixtureRunner_MissingJournalIsEmpty(t *testing.T) {
 		t.Fatalf("%q %v", out, err)
 	}
 }
+
+func TestFixtureRunner_RevokeMarksIndex(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "etc/openvpn/easy-rsa/pki/index.txt")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := "V\t280410120000Z\t\t0B\tunknown\t/CN=alice-laptop\n"
+	if err := os.WriteFile(p, []byte("V\t280302120000Z\t\t0A\tunknown\t/CN=alice\n"+other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &FixtureRunner{Dir: dir}
+	if _, err := f.Run(context.Background(), "pivpn", "revoke", "-y", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.HasPrefix(string(b), "R\t280302120000Z\t") || !strings.HasSuffix(string(b), other) {
+		t.Fatalf("index:\n%s", b)
+	}
+}

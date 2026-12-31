@@ -76,13 +76,13 @@ func TestRulesFor_Limited(t *testing.T) {
 		}
 	}
 	wantFwd := []string{
-		"LAZYPIVPN -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+		"LAZYPIVPN -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT",
 		"LAZYPIVPN -s 10.8.0.6/32 -d 192.0.2.20/32 -m comment --comment lazypivpn:guest-tablet -j ACCEPT",
 		"LAZYPIVPN -s 10.8.0.6/32 -d 192.0.2.30/32 -p tcp -m multiport --dports 443 -m comment --comment lazypivpn:guest-tablet:ha -j ACCEPT",
 		"LAZYPIVPN -s 10.8.0.6/32 -m comment --comment lazypivpn:guest-tablet -j DROP",
 	}
 	wantIn := []string{
-		"LAZYPIVPN-IN -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+		"LAZYPIVPN-IN -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT",
 		"LAZYPIVPN-IN -s 10.8.0.6/32 -m comment --comment lazypivpn:guest-tablet -j DROP",
 	}
 	if strings.Join(fwd, "\n") != strings.Join(wantFwd, "\n") {
@@ -156,7 +156,7 @@ func TestRulesFor_PiTargetAlsoAcceptsDockerDNAT(t *testing.T) {
 		}
 	}
 	want := []string{
-		"C -s 10.8.0.2/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+		"C -s 10.8.0.2/32 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT",
 		"C -s 10.8.0.2/32 -p tcp -m conntrack --ctorigdst 192.0.2.10/32 --ctorigdstport 80 -m comment --comment lazypivpn:alice-phone:web -j ACCEPT",
 		"C -s 10.8.0.2/32 -p tcp -m conntrack --ctorigdst 192.0.2.10/32 --ctorigdstport 443 -m comment --comment lazypivpn:alice-phone:web -j ACCEPT",
 		"C -s 10.8.0.2/32 -m conntrack --ctorigdst 192.0.2.10/32 -m comment --comment lazypivpn:alice-phone -j ACCEPT",

@@ -33,6 +33,7 @@ type Profile struct {
 	VPNIP                       netip.Addr
 	OvpnPath                    string // "" = not on Pi
 	Access                      Access
+	LimitsOff                   bool // Access.Limited, but the firewall rules do not cover VPNIP
 	Session                     *Session
 	LastSeen                    time.Time
 	LastSeenKnown               bool
@@ -55,7 +56,10 @@ type ServerInfo struct {
 	Dev     string
 }
 
-type ChangeKind string // "write", "delete", "command"
+// ChangeKind is "write", "delete", "command" or "verify". "verify" changes
+// nothing: it fails the plan unless the certificate of Args[0] is revoked (and
+// listed in the CRL at Path, if set).
+type ChangeKind string
 
 type Change struct {
 	Kind          ChangeKind

@@ -11,7 +11,7 @@ var helpHints = []hint{
 	{"tab", "focus"}, {"1/2/3", "focus panel"}, {"j/k", "move"},
 	{"a", "add"}, {"l", "add limited"}, {"e", "access"}, {"d", "revoke"},
 	{"c", "copy scp"}, {"q", "qr"}, {"x", "remove .ovpn"},
-	{"v", "show/hide revoked"}, {"F", "repair hooks"}, {"T", "take over rules"},
+	{"v", "show/hide revoked"}, {"F", "repair firewall"}, {"T", "take over rules"},
 	{"s", "settings"}, {"r", "refresh"}, {"?", "help"}, {"Q", "quit"},
 }
 

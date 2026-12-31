@@ -260,7 +260,7 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "s":
 		a.openSettings()
 	case "F":
-		if (a.hooksMissing() || a.crlUnreadable()) && a.pl != nil {
+		if (a.hooksMissing() || a.crlUnreadable() || a.limitsStale()) && a.pl != nil {
 			a.planThenPreview(a.pl.PlanRepairHooks)
 		}
 	case "T":
@@ -412,6 +412,21 @@ func (a *app) crlUnreadable() bool {
 	return false
 }
 
+// core's warning prefix for limits that do not match the current state.
+const limitsWarn = "firewall limits need repair"
+
+func (a *app) limitsStale() bool {
+	if !a.loaded {
+		return false
+	}
+	for _, w := range a.snap.Warnings {
+		if strings.HasPrefix(w, limitsWarn) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) hooksMissing() bool {
 	h := a.snap.Hooks
 	if !a.loaded || a.hookCheckFailed() {
@@ -455,7 +470,7 @@ func (a *app) banner() []string {
 		b = append(b, styWarn.Render("firewall hooks missing — press F to repair"))
 	}
 	for _, w := range a.snap.Warnings {
-		if strings.HasPrefix(w, crlWarn) {
+		if strings.HasPrefix(w, crlWarn) || strings.HasPrefix(w, limitsWarn) {
 			b = append(b, styWarn.Render(w))
 		}
 	}
@@ -465,7 +480,7 @@ func (a *app) banner() []string {
 	const maxWarn = 3
 	var warns []string
 	for _, w := range a.snap.Warnings {
-		if strings.HasPrefix(w, "firewall hooks missing") || strings.HasPrefix(w, crlWarn) { // shown as the F banner
+		if strings.HasPrefix(w, "firewall hooks missing") || strings.HasPrefix(w, crlWarn) || strings.HasPrefix(w, limitsWarn) { // shown as the F banner
 			continue
 		}
 		warns = append(warns, w)

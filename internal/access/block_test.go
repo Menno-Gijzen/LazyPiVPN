@@ -349,3 +349,23 @@ func TestCheckOutsideBlock(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestBlockSources(t *testing.T) {
+	in := "*filter\n-A LAZYPIVPN -s 10.8.0.99/32 -m comment --comment \"lazypivpn:outside\" -j DROP\n" +
+		"# BEGIN lazypivpn\n:LAZYPIVPN - [0:0]\n" +
+		"-A LAZYPIVPN -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT\n" +
+		"-A LAZYPIVPN -s 10.8.0.6/32 -d 192.0.2.20/32 -m comment --comment \"lazypivpn:guest-tablet:my nas\" -j ACCEPT\n" +
+		"-A LAZYPIVPN -s 10.8.0.6/32 -m comment --comment \"lazypivpn:guest-tablet\" -j DROP\n" +
+		"-A LAZYPIVPN-IN -s 10.8.0.5/32 -m comment --comment \"lazypivpn:guest-tablet\" -j DROP\n" +
+		"# END lazypivpn\nCOMMIT\n"
+	got, err := BlockSources([]byte(in), "LAZYPIVPN", "LAZYPIVPN-IN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got["guest-tablet"]) != 2 || got["guest-tablet"][0] != ip("10.8.0.5") || got["guest-tablet"][1] != ip("10.8.0.6") {
+		t.Fatalf("%v", got)
+	}
+	if got, err := BlockSources([]byte("*filter\nCOMMIT\n"), "LAZYPIVPN", "LAZYPIVPN-IN"); err != nil || len(got) != 0 {
+		t.Fatalf("no block: %v %v", got, err)
+	}
+}

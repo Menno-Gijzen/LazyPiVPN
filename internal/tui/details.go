@@ -123,6 +123,9 @@ func accessText(p model.Profile) string {
 	if p.Revoked {
 		return styDim.Render("-")
 	}
+	if p.LimitsOff {
+		return styErr.Render("NOT limited") + " (rules do not match its VPN IP); meant to be:"
+	}
 	if p.Access.Limited {
 		return styLimited.Render("limited") + fmt.Sprintf(" (%d targets)", len(p.Access.Targets))
 	}

@@ -31,14 +31,14 @@ COMMIT
 -I FORWARD 1 -i tun0 -j LAZYPIVPN
 -I DOCKER-USER 1 -i tun0 -j LAZYPIVPN
 -I INPUT 1 -i tun0 -j LAZYPIVPN-IN
--A LAZYPIVPN -s 10.8.0.5/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
--A LAZYPIVPN-IN -s 10.8.0.5/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A LAZYPIVPN -s 10.8.0.5/32 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT
+-A LAZYPIVPN-IN -s 10.8.0.5/32 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT
 -A LAZYPIVPN -s 10.8.0.5/32 -d 192.0.2.20/32 -p tcp -m multiport --dports 8080 -m comment --comment "lazypivpn:dad-tablet:media" -j ACCEPT
 -A LAZYPIVPN -s 10.8.0.5/32 -d 192.0.2.30/32 -p tcp -m multiport --dports 80,443 -m comment --comment "lazypivpn:dad-tablet:photos" -j ACCEPT
 -A LAZYPIVPN -s 10.8.0.5/32 -m comment --comment "lazypivpn:dad-tablet" -j DROP
 -A LAZYPIVPN-IN -s 10.8.0.5/32 -m comment --comment "lazypivpn:dad-tablet" -j DROP
--A LAZYPIVPN -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
--A LAZYPIVPN-IN -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A LAZYPIVPN -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT
+-A LAZYPIVPN-IN -s 10.8.0.6/32 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT
 -A LAZYPIVPN -s 10.8.0.6/32 -d 192.0.2.20/32 -p tcp -m multiport --dports 80,443 -m comment --comment "lazypivpn:guest-tablet:nas" -j ACCEPT
 -A LAZYPIVPN -s 10.8.0.6/32 -m comment --comment "lazypivpn:guest-tablet" -j DROP
 -A LAZYPIVPN-IN -s 10.8.0.6/32 -m comment --comment "lazypivpn:guest-tablet" -j DROP

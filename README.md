@@ -192,7 +192,7 @@ The Server, Profiles and Connected panels are on the left. The details of the se
 | `q` | Show a QR code of the `.ovpn`. Most inline `.ovpn` files are too large for one QR code; use `c` then |
 | `x` | Remove the `.ovpn` copy from the server (it can only be recreated by adding a new profile) |
 | `v` | Show or hide revoked profiles (hidden by default; they stay in PiVPN's records and their names remain taken) |
-| `F` | Repair missing firewall hooks or an unreadable CRL |
+| `F` | Repair missing firewall hooks, limits that no longer match a client's VPN IP, or an unreadable CRL |
 | `T` | Take over hand-written per-client rules |
 | `s` | Settings |
 | `r` | Refresh |
@@ -263,6 +263,9 @@ lazypivpn is built so it cannot quietly break the firewall you already have.
 - **Change log.** Every applied change is appended to the change log with an RFC3339 timestamp, the plan title and one line per change.
 - **Certificates.** Profiles are created and revoked only through `pivpn add -n <name> nopass -d <days>` and `pivpn revoke -y <name>`.
 - **CRL permissions.** PiVPN's revoke copies the new certificate revocation list with root-only permissions, after which OpenVPN refuses *every* client. lazypivpn restores readable permissions right after each revoke, and warns (with an `F` repair) when the CRL is unreadable.
+- **A revoke is verified.** `pivpn revoke` can report success when easy-rsa failed. lazypivpn checks the easy-rsa index and OpenVPN's CRL first, and keeps the client's limits when the certificate is not really revoked.
+- **Limits apply to open connections too.** When you limit a client or remove a target, connections it already had to other hosts stop working.
+- **Limits are checked against the client's VPN IP.** If the IP was changed outside lazypivpn, the profile is marked `[NOT limited]` until you repair it with `F`. Rules saved by v0.1.1 or older are also offered for an update; until then they do not cut open connections.
 - **Revoking a connected or limited profile restarts OpenVPN briefly**, so the session is dropped immediately. Other connected clients reconnect automatically. Changing a connected full-access profile to limited also restarts OpenVPN when its VPN IP changes, so the device comes back on its fixed IP.
 - **Fixed VPN IPs never collide with live sessions.** A new fixed IP skips every ccd IP, every address a connected client holds (also from the dynamic pool) and the server's own address.
 - **Takeover converts only simple per-client allow-lists** (per-client ACCEPT to host/port, then DROP). Anything else is listed as "can't convert" and left untouched. Before conversion, `rules.v4` and the affected ccd files are backed up. After takeover the client's limits sit in lazypivpn's chains, which are hooked in at the top of `FORWARD`/`DOCKER-USER` (and `INPUT`). Any other hand-written restriction for that client that was placed *before* the converted lines no longer applies to it. Review such rules before taking over.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -276,6 +277,54 @@ func ParseBlock(rulesV4 []byte, chain, inChain string) (map[string]model.Access,
 			return nil, fmt.Errorf("client %s has targets but no DROP rule", name)
 		}
 		out[name] = a
+	}
+	return out, nil
+}
+
+// Block returns the marked block of rulesV4, markers included ("" if none).
+func Block(rulesV4 []byte) (string, error) {
+	lines := strings.Split(string(rulesV4), "\n")
+	start, end, err := blockRange(lines)
+	if err != nil || start < 0 {
+		return "", err
+	}
+	return strings.Join(lines[start:end+1], "\n") + "\n", nil
+}
+
+// BlockSources returns, per client named in the block's rule comments, the
+// distinct source addresses its rules match, in numeric order.
+func BlockSources(rulesV4 []byte, chain, inChain string) (map[string][]netip.Addr, error) {
+	block, err := Block(rulesV4)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]netip.Addr{}
+	for _, l := range strings.Split(block, "\n") {
+		toks, err := tokenize(l)
+		if err != nil {
+			return nil, fmt.Errorf("%q: %w", l, err)
+		}
+		if len(toks) < 2 || toks[0] != "-A" || (toks[1] != chain && toks[1] != inChain) {
+			continue
+		}
+		var src netip.Addr
+		name := ""
+		for i := 2; i+1 < len(toks); i++ {
+			switch toks[i] {
+			case "-s":
+				src = parseHostAddr(toks[i+1])
+			case "--comment":
+				if c, ok := strings.CutPrefix(toks[i+1], commentTag); ok {
+					name, _, _ = strings.Cut(c, ":")
+				}
+			}
+		}
+		if name != "" && !slices.Contains(out[name], src) {
+			out[name] = append(out[name], src)
+		}
+	}
+	for _, as := range out {
+		slices.SortFunc(as, netip.Addr.Compare)
 	}
 	return out, nil
 }

@@ -131,10 +131,12 @@ func TestPlanRevoke_RemovesRulesAndCCD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// ruled exception (I1/I5): revoke, restart (limited: always), ccd delete,
+	// ruled exception (I1/I5): revoke, verify, restart (limited: always), ccd delete,
 	// then backup, --test, live, write: limits go only after the session is gone
 	want := []string{
 		"command:pivpn",
+		"write:/etc/openvpn/ccd/guest-tablet", // pivpn deletes it: put back until verified
+		"verify:",
 		"command:systemctl",
 		"delete:/etc/openvpn/ccd/guest-tablet",
 		"write:/var/backups/lazypivpn/rules.v4.20261230-203000",
@@ -148,10 +150,10 @@ func TestPlanRevoke_RemovesRulesAndCCD(t *testing.T) {
 	if strings.Join(p.Changes[0].Args, " ") != "pivpn revoke -y guest-tablet" {
 		t.Errorf("argv %v", p.Changes[0].Args)
 	}
-	if strings.Join(p.Changes[4].Args, " ") != "iptables-restore --test" || strings.Join(p.Changes[5].Args, " ") != "iptables-restore --noflush" {
-		t.Errorf("--test must come before the live load: %v %v", p.Changes[4].Args, p.Changes[5].Args)
+	if strings.Join(p.Changes[6].Args, " ") != "iptables-restore --test" || strings.Join(p.Changes[7].Args, " ") != "iptables-restore --noflush" {
+		t.Errorf("--test must come before the live load: %v %v", p.Changes[6].Args, p.Changes[7].Args)
 	}
-	if strings.Contains(p.Changes[5].Content, "10.8.0.6") || strings.Contains(p.Changes[6].Content, "guest-tablet") {
+	if strings.Contains(p.Changes[7].Content, "10.8.0.6") || strings.Contains(p.Changes[8].Content, "guest-tablet") {
 		t.Error("rules for revoked client remain")
 	}
 
@@ -161,7 +163,7 @@ func TestPlanRevoke_RemovesRulesAndCCD(t *testing.T) {
 		t.Fatal(err)
 	}
 	// alice is connected: restart the server right after the revoke
-	want = []string{"command:pivpn", "command:systemctl", "delete:/etc/openvpn/ccd/alice-phone", "delete:/home/pi/ovpns/alice-phone.ovpn"}
+	want = []string{"command:pivpn", "verify:", "command:systemctl", "delete:/etc/openvpn/ccd/alice-phone", "delete:/home/pi/ovpns/alice-phone.ovpn"}
 	if got := kinds(p); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("alice order:\n%s", strings.Join(got, "\n"))
 	}
@@ -327,7 +329,7 @@ func TestPlanRevoke_Restart(t *testing.T) {
 	e := newEnv(t, nil)
 	e.snapshot(t)
 	p, _ := e.svc.PlanRevoke("alice-phone") // full, connected
-	c := p.Changes[1]
+	c := p.Changes[2]
 	if strings.Join(c.Args, " ") != "systemctl restart openvpn@server" || !strings.Contains(c.Summary, "reconnect") {
 		t.Fatalf("restart change %+v", c)
 	}
@@ -362,7 +364,8 @@ func TestPlanRevoke_Restart(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := kinds(p)
-	if k[0] != "command:pivpn" || k[1] != "command:systemctl" || k[2] != "delete:/etc/openvpn/ccd/guest-tablet" || !strings.HasPrefix(k[3], "write:/var/backups/") {
+	if k[0] != "command:pivpn" || k[1] != "write:/etc/openvpn/ccd/guest-tablet" || k[2] != "verify:" ||
+		k[3] != "command:systemctl" || k[4] != "delete:/etc/openvpn/ccd/guest-tablet" || !strings.HasPrefix(k[5], "write:/var/backups/") {
 		t.Fatalf("order: %v", k)
 	}
 }

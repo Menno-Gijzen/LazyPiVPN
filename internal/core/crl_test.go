@@ -72,7 +72,7 @@ func TestPlanRevoke_RestoresCRL(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := kinds(p)
-	if got[0] != "command:pivpn" || got[1] != "command:chown" || got[2] != "command:chmod" || got[3] != "command:systemctl" {
+	if got[0] != "command:pivpn" || got[1] != "command:chown" || got[2] != "command:chmod" || got[3] != "verify:"+crlPath || got[4] != "command:systemctl" {
 		t.Fatalf("order %v", got)
 	}
 	own := strings.Join(p.Changes[1].Args, " ")

@@ -101,6 +101,24 @@ func accessRefusal(st *state) error {
 	return fmt.Errorf("firewall block unreadable (%v): fix %s first", st.accessErr, rulesV4Path)
 }
 
+// rulesFor renders the rules of all limited clients, sorted by name.
+func (s *Service) rulesFor(st *state, entries map[string]entry) ([]access.Rule, error) {
+	names := make([]string, 0, len(entries))
+	for n := range entries {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var rules []access.Rule
+	for _, n := range names {
+		rs, err := access.RulesFor(s.cfg.Chain, s.inChain(), n, entries[n].ip, entries[n].acc, st.piAddrs)
+		if err != nil {
+			return nil, fmt.Errorf("rules for %s: %w", n, err)
+		}
+		rules = append(rules, rs...)
+	}
+	return rules, nil
+}
+
 // firewallPlan regenerates the whole firewall (every client's rules) from
 // entries: live restore, missing hooks, rules.v4 block. Hooks are included
 // only if withHooks.
@@ -112,20 +130,10 @@ func (s *Service) firewallPlan(st *state, entries map[string]entry, withHooks bo
 	if st.hooksErr != nil {
 		return fw, fmt.Errorf("firewall state unknown (%v): refresh and retry", st.hooksErr)
 	}
-	names := make([]string, 0, len(entries))
-	for n := range entries {
-		names = append(names, n)
+	rules, err := s.rulesFor(st, entries)
+	if err != nil {
+		return fw, err
 	}
-	sort.Strings(names)
-	var rules []access.Rule
-	for _, n := range names {
-		rs, err := access.RulesFor(s.cfg.Chain, s.inChain(), n, entries[n].ip, entries[n].acc, st.piAddrs)
-		if err != nil {
-			return fw, fmt.Errorf("rules for %s: %w", n, err)
-		}
-		rules = append(rules, rs...)
-	}
-	var err error
 	if fw.live, err = access.LivePlan(s.cfg.Chain, s.inChain(), rules); err != nil {
 		return fw, err
 	}
@@ -365,6 +373,17 @@ func (s *Service) PlanRevoke(name string) (model.Plan, error) {
 	// pivpn copies a root:root 0600 CRL over the readable one: put it right
 	// back before anything (the restart!) makes OpenVPN re-read it.
 	changes = append(changes, st.crl.fixChanges(true)...)
+	if p.Access.Limited {
+		keep, err := s.ccdKeepChange(name)
+		if err != nil {
+			return model.Plan{}, err
+		}
+		if keep != nil {
+			changes = append(changes, *keep)
+		}
+	}
+	// pivpn exits 0 even when easy-rsa failed: nothing below may run then.
+	changes = append(changes, st.verifyRevokedChange(name))
 	if p.Session != nil || p.Access.Limited {
 		// The CRL is only checked on new TLS handshakes: restart so the revoked,
 		// still-connected device is dropped (and its rules can go). A limited
@@ -411,7 +430,8 @@ func (s *Service) PlanRemoveOvpn(name string) (model.Plan, error) {
 }
 
 // PlanRepairHooks re-loads the tool's chains and re-inserts missing jumps
-// (after a reboot or a Docker restart).
+// (after a reboot or a Docker restart). Limits that no longer match the
+// clients' VPN IPs are regenerated and saved too.
 func (s *Service) PlanRepairHooks() (model.Plan, error) {
 	st, err := s.snapshotState()
 	if err != nil {
@@ -421,7 +441,7 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 	if !st.crl.unreadable {
 		crl = nil
 	}
-	if len(crl) > 0 && (st.hooksErr != nil || accessRefusal(st) != nil || len(missingHooks(st.hooks)) == 0) {
+	if len(crl) > 0 && (st.hooksErr != nil || accessRefusal(st) != nil || (len(missingHooks(st.hooks)) == 0 && !st.limitsStale)) {
 		// only the CRL needs repair (or the firewall state is unusable)
 		return model.Plan{Title: "Repair OpenVPN CRL", Changes: crl}, nil
 	}
@@ -431,12 +451,22 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 	if err := accessRefusal(st); err != nil {
 		return model.Plan{}, err
 	}
-	if len(missingHooks(st.hooks)) == 0 {
+	if len(missingHooks(st.hooks)) == 0 && !st.limitsStale {
 		return model.Plan{}, errors.New("all firewall hooks are present")
 	}
 	fw, err := s.firewallPlan(st, st.entries(), true)
 	if err != nil {
 		return model.Plan{}, err
+	}
+	if st.limitsStale {
+		changes := append(crl, fw.around()...)
+		for _, p := range st.profiles {
+			if p.LimitsOff && p.Session != nil && p.Session.VPNIP != p.VPNIP {
+				changes = append(changes, s.restartChange("so "+p.Name+" reconnects on its fixed VPN IP "+p.VPNIP.String()))
+				break // one restart reconnects everybody
+			}
+		}
+		return s.newPlan(st, "Repair firewall limits", changes, true)
 	}
 	// no rules.v4 change: the persisted block is already what we load
 	changes := append(crl, append(fw.live, fw.hooks...)...)

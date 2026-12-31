@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // FixtureRunner backs `--fixture` demo mode. Read-only probes get canned
@@ -43,12 +44,37 @@ func (f *FixtureRunner) RunStdin(_ context.Context, stdin string, name string, a
 		if readOnlyIptables(args) {
 			return []byte{}, nil
 		}
+	case "pivpn": // pivpn revoke -y <name>
+		if len(args) == 3 && args[0] == "revoke" {
+			if err := f.revoke(args[2]); err != nil {
+				return nil, err
+			}
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Calls = append(f.Calls, append([]string{name}, args...))
 	f.Stdins = append(f.Stdins, stdin)
 	return []byte{}, nil
+}
+
+// revoke marks name's certificate revoked in the copied easy-rsa index, so the
+// check after a revoke passes in the demo too.
+func (f *FixtureRunner) revoke(name string) error {
+	p := filepath.Join(f.Dir, "etc/openvpn/easy-rsa/pki/index.txt")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(b), "\n")
+	for i, l := range lines {
+		c := strings.Split(l, "\t")
+		if len(c) == 6 && c[0] == "V" && c[5] == "/CN="+name {
+			c[0], c[2] = "R", time.Now().UTC().Format("060102150405Z")
+			lines[i] = strings.Join(c, "\t")
+		}
+	}
+	return os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o600)
 }
 
 // readOnlyIptables reports whether args only list (-S) or check (-C).

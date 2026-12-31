@@ -103,6 +103,11 @@ func (s *Service) applyOne(ctx context.Context, c model.Change) error {
 			return err
 		}
 		return nil
+	case "verify":
+		if len(c.Args) != 1 {
+			return errors.New("verify needs a profile name")
+		}
+		return s.verifyRevoked(c.Args[0], c.Path)
 	case "command":
 		if len(c.Args) == 0 {
 			return errors.New("empty command")

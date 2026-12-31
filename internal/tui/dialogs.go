@@ -466,6 +466,12 @@ func changeLines(p model.Plan) []string {
 				}
 				l = append(l, changeIndent+styConnected.Render("+ "+x))
 			}
+		case c.Kind == "verify":
+			what := "checks the easy-rsa index"
+			if c.Path != "" {
+				what += " and " + c.Path
+			}
+			l = append(l, changeIndent+styDim.Render(what+"; stops here if it is not revoked"))
 		case c.Kind == "delete":
 			l = append(l, changeIndent+styErr.Render("delete "+c.Path))
 		}
