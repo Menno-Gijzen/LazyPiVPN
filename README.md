@@ -188,6 +188,7 @@ The Server, Profiles and Connected panels are on the left. The details of the se
 | `l` | Add a limited profile (targets: IP, optional comma-separated ports like `443,8443,22`, tcp/udp; tcp is assumed when ports are given) |
 | `e` | Edit the access of the selected profile |
 | `d` | Revoke the selected profile (confirmation required) |
+| `D` | Disconnect the selected profile; other clients stay connected. The device can reconnect right away (to block it, revoke it). Needs a [one-time setup](#disconnecting-one-device) |
 | `c` | Show and copy the `scp` command for the profile's `.ovpn` |
 | `q` | Show a QR code of the `.ovpn`. Most inline `.ovpn` files are too large for one QR code; use `c` then |
 | `x` | Remove the `.ovpn` copy from the server (PiVPN keeps the key and a second copy, `/etc/openvpn/easy-rsa/pki/<name>.ovpn`. To block a device, revoke it) |
@@ -200,6 +201,25 @@ The Server, Profiles and Connected panels are on the left. The details of the se
 | `Q` | Quit |
 
 Inside forms: `tab`/`shift+tab` move between fields, `enter` goes to the review (nothing is applied until you confirm there), `ctrl+d` deletes a target row, `esc` cancels.
+
+---
+
+### Disconnecting one device
+
+`D` drops the connection of one profile, for example so a device picks up new limits. It uses OpenVPN's management socket, which PiVPN leaves off. Add these lines to `/etc/openvpn/server.conf`:
+
+```
+management /run/openvpn-mgmt.sock unix
+management-client-user root
+```
+
+Then restart OpenVPN once (all clients reconnect briefly):
+
+```sh
+sudo systemctl restart openvpn@server
+```
+
+Keep the second line: without it, every user on the server can control the VPN through the socket. Only a unix socket without a password file is supported. The device is told to reconnect, so it usually comes back within seconds.
 
 ---
 

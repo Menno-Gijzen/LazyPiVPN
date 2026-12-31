@@ -56,7 +56,9 @@ type ServerInfo struct {
 	Dev     string
 }
 
-// ChangeKind is "write", "delete", "command" or "verify". "verify" changes
+// ChangeKind is "write", "delete", "command", "disconnect" or "verify".
+// "disconnect" drops the open connections of profile Args[0] through the
+// OpenVPN management socket at Path; the device may reconnect. "verify" changes
 // nothing: it fails the plan unless the certificate of Args[0] is revoked (and
 // listed in the CRL at Path, if set).
 type ChangeKind string

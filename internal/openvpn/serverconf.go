@@ -20,6 +20,9 @@ type ServerConf struct {
 	// User and Group are the privilege-drop directives (empty = run as root).
 	User, Group string
 	Pushes      []string
+	// Management holds the arguments of the management directive
+	// (address, port or "unix", optional password file); nil = not set.
+	Management []string
 }
 
 // ParseServerConf parses an OpenVPN server.conf.
@@ -91,6 +94,8 @@ func ParseServerConf(b []byte) (ServerConf, error) {
 			if len(args) > 0 {
 				c.Group = args[0]
 			}
+		case "management":
+			c.Management = args
 		case "push":
 			if len(args) > 0 {
 				c.Pushes = append(c.Pushes, strings.Join(args, " "))

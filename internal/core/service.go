@@ -75,6 +75,8 @@ type Service struct {
 	r    sys.Runner
 	now  func() time.Time
 	ids  idLookup
+	// disconnect drops a profile's connections (see SetDisconnector).
+	disconnect Disconnector
 
 	mu   sync.Mutex
 	last *state
@@ -93,7 +95,7 @@ type Service struct {
 const journalTTL = 60 * time.Second
 
 func New(cfg config.Config, b backend.Backend, fsys sys.FS, r sys.Runner, now func() time.Time) *Service {
-	return &Service{cfg: cfg, b: b, fsys: fsys, r: r, now: now, ids: osLookup()}
+	return &Service{cfg: cfg, b: b, fsys: fsys, r: r, now: now, ids: osLookup(), disconnect: openvpn.Disconnect}
 }
 
 func (s *Service) inChain() string { return s.cfg.Chain + "-IN" }

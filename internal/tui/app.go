@@ -279,6 +279,8 @@ func (a *app) key(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.openEditForm(*p)
 		case "d":
 			a.startRevoke(p.Name)
+		case "D":
+			a.startDisconnect(p.Name)
 		case "x":
 			name := p.Name
 			a.planThenPreview(func() (model.Plan, error) { return a.pl.PlanRemoveOvpn(name) })
@@ -587,7 +589,7 @@ func (a *app) helpView() string {
 	for _, h := range helpHints {
 		fmt.Fprintf(&b, "%s  %s\n", styKey.Render(fmt.Sprintf("%-6s", h.key)), h.label)
 	}
-	b.WriteString("\n" + styDim.Render("a/l/e/d/c/q/x only appear when they apply to the selection.") + "\n")
+	b.WriteString("\n" + styDim.Render("a/l/e/d/D/c/q/x only appear when they apply to the selection.") + "\n")
 	b.WriteString(styDim.Render("Any key closes this help."))
 	return place(a.w, a.h, b.String())
 }

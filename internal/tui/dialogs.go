@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -23,6 +24,7 @@ type planner interface {
 	PlanEditAccess(name string, a model.Access) (model.Plan, error)
 	PlanRevoke(name string) (model.Plan, error)
 	PlanRemoveOvpn(name string) (model.Plan, error)
+	PlanDisconnect(name string) (model.Plan, error)
 	PlanRepairHooks() (model.Plan, error)
 	PlanTakeover(c access.Candidate) (model.Plan, error)
 	Apply(ctx context.Context, p model.Plan) (int, error)
@@ -33,6 +35,7 @@ const (
 	staleText      = "changed since the plan was made"
 	staleNotice    = "Something changed on the server — refreshed, please review again"
 	restartWarning = "All connected clients will reconnect briefly (OpenVPN restart) so the revoked session ends immediately."
+	disconnectNote = "This does not block the device: it can reconnect right away, and usually does. To lock it out, revoke it (d). The list can show the old connection for a few more seconds."
 	takeoverNote   = "lazypivpn's rules sit at the top of FORWARD/DOCKER-USER; other hand-written restrictions placed before these lines will no longer apply to this client."
 )
 
@@ -122,6 +125,21 @@ func (a *app) startRevoke(name string) {
 	}
 	a.dlg = &dialog{kind: dlgConfirm, title: "Revoke " + name, body: body, plan: p, rebuild: build,
 		reopen: func() { a.startRevoke(name) }}
+}
+
+func (a *app) startDisconnect(name string) {
+	build := func() (model.Plan, error) { return a.pl.PlanDisconnect(name) }
+	p, err := build()
+	var setup *core.ManagementSetupError
+	if errors.As(err, &setup) {
+		a.openResult("Cannot disconnect "+name+" yet", true, setup.Lines()...)
+		return
+	}
+	if err != nil {
+		a.openResult("Cannot disconnect "+name, true, err.Error())
+		return
+	}
+	a.openPreview(p, build, styWarn.Render(disconnectNote), "")
 }
 
 func (a *app) startTakeover() {

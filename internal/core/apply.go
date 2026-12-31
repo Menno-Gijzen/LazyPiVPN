@@ -131,6 +131,11 @@ func (s *Service) applyOne(ctx context.Context, c model.Change) error {
 			return errors.New("verify needs a profile name")
 		}
 		return s.verifyRevoked(c.Args[0], c.Path)
+	case "disconnect":
+		if len(c.Args) != 1 {
+			return errors.New("disconnect needs a profile name")
+		}
+		return s.disconnect(ctx, c.Path, c.Args[0])
 	case "command":
 		if len(c.Args) == 0 {
 			return errors.New("empty command")

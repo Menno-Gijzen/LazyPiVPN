@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -63,7 +64,11 @@ func run() error {
 		if err != nil {
 			return nil, tui.ClientEnv{}, err
 		}
-		return core.New(cfg, b, fsys, runner, time.Now), tui.ClientEnv{
+		svc := core.New(cfg, b, fsys, runner, time.Now)
+		if *fixture != "" { // demo: there is no OpenVPN to talk to
+			svc.SetDisconnector(func(context.Context, string, string) error { return nil })
+		}
+		return svc, tui.ClientEnv{
 			SSHTarget: cfg.SSHTarget, InstallUser: b.Paths().InstallUser,
 			LANIP: tui.LocalLANIP, ReadFile: fsys.ReadFile,
 		}, nil

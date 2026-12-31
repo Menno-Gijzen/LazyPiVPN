@@ -9,7 +9,7 @@ func (h hint) text() string { return h.key + " " + h.label }
 
 var helpHints = []hint{
 	{"tab", "focus"}, {"1/2/3", "focus panel"}, {"j/k", "move"},
-	{"a", "add"}, {"l", "add limited"}, {"e", "access"}, {"d", "revoke"},
+	{"a", "add"}, {"l", "add limited"}, {"e", "access"}, {"d", "revoke"}, {"D", "disconnect"},
 	{"c", "copy scp"}, {"q", "qr"}, {"x", "remove .ovpn"},
 	{"v", "show/hide revoked"}, {"F", "repair firewall"}, {"T", "take over rules"},
 	{"s", "settings"}, {"r", "refresh"}, {"?", "help"}, {"Q", "quit"},
@@ -38,6 +38,9 @@ func (a *app) hints() []hint {
 			label = "hide revoked"
 		}
 		h = append(h, hint{"v", label})
+	}
+	if p := a.selected(); p != nil && p.Session != nil { // late: a narrow bar drops the last hints
+		h = append(h, hint{"D", "disconnect"})
 	}
 	return append(h, hint{"s", "settings"}, hint{"r", "refresh"}, hint{"?", "help"}, hint{"Q", "quit"})
 }
