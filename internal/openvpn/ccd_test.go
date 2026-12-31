@@ -3,6 +3,7 @@ package openvpn
 import (
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +46,16 @@ func TestCCD_FullAccessOnlyIfconfig(t *testing.T) {
 	}
 	if string(c.Render()) != "ifconfig-push 10.8.0.3 255.255.255.0\n" {
 		t.Errorf("Render = %q", c.Render())
+	}
+}
+
+// "pivpn add -o" appends a second ifconfig-push. OpenVPN uses the last one.
+func TestCCD_LastIfconfigPushWins(t *testing.T) {
+	c := ParseCCD([]byte(splitCCD + "ifconfig-push 10.8.0.9 255.255.255.0\n"))
+	if c.VPNIP != netip.MustParseAddr("10.8.0.9") {
+		t.Errorf("VPNIP = %v", c.VPNIP)
+	}
+	if out := string(c.Render()); strings.Count(out, "ifconfig-push") != 1 || !strings.HasPrefix(out, "ifconfig-push 10.8.0.9 ") {
+		t.Errorf("Render =\n%s", out)
 	}
 }

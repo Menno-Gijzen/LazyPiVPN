@@ -291,6 +291,22 @@ func Block(rulesV4 []byte) (string, error) {
 	return strings.Join(lines[start:end+1], "\n") + "\n", nil
 }
 
+// BlockDev returns the interface the block's jump from FORWARD matches ("" if
+// there is none).
+func BlockDev(rulesV4 []byte, chain string) string {
+	block, err := Block(rulesV4)
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(block, "\n") {
+		f := strings.Fields(l)
+		if len(f) == 7 && f[0] == "-I" && f[1] == "FORWARD" && f[3] == "-i" && f[6] == chain && validIdent(f[4]) {
+			return f[4]
+		}
+	}
+	return ""
+}
+
 // BlockSources returns, per client named in the block's rule comments, the
 // distinct source addresses its rules match, in numeric order.
 func BlockSources(rulesV4 []byte, chain, inChain string) (map[string][]netip.Addr, error) {

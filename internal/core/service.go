@@ -115,16 +115,37 @@ func ValidateName(name string, existing []model.Profile) error {
 	return nil
 }
 
-// firewallDev is the interface the firewall rules match. OpenVPN's `dev tun`
-// creates tun0.
+// firewallDev guesses the interface name from server.conf, for when no
+// interface holds the server's VPN IP: `dev tun` takes the first free tunN,
+// other names are used as they are.
 func firewallDev(dev string) string {
-	if dev == "" {
+	switch dev {
+	case "":
 		return "tun0"
-	}
-	if last := dev[len(dev)-1]; last < '0' || last > '9' {
+	case "tun", "tap":
 		return dev + "0"
 	}
 	return dev
+}
+
+// liveDev finds the interface that holds the server's VPN IP in the output of
+// "ip -4 -o addr show" ("" = none: OpenVPN is not running).
+func liveDev(ipOut []byte, network netip.Prefix) string {
+	if !network.IsValid() {
+		return ""
+	}
+	server := network.Masked().Addr().Next().String()
+	for _, l := range strings.Split(string(ipOut), "\n") {
+		f := strings.Fields(l) // 3: tun0 inet 10.8.0.1/24 ... or inet 10.8.0.1 peer 10.8.0.2/32
+		if len(f) < 4 || f[2] != "inet" {
+			continue
+		}
+		if a, _, _ := strings.Cut(f[3], "/"); a == server {
+			dev, _, _ := strings.Cut(f[1], "@")
+			return dev
+		}
+	}
+	return ""
 }
 
 // Snapshot reads the current state. The journal is re-read at most every
@@ -314,11 +335,17 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 
 	// Pi addresses (targets on these go to the input chain)
 	addrsKnown := false
+	if d := access.BlockDev(rulesV4, s.cfg.Chain); d != "" {
+		st.dev = d // better than a guess while OpenVPN is stopped
+	}
 	if ipOut, err := s.r.Run(ctx, "ip", "-4", "-o", "addr", "show"); err != nil {
 		warn("cannot list the Pi's addresses (%v): targets on the Pi may be filed wrongly", err)
 	} else {
 		st.piAddrs = parseAddrs(ipOut)
 		addrsKnown = len(st.piAddrs) > 0
+		if d := liveDev(ipOut, sc.Network); d != "" {
+			st.dev = d
+		}
 	}
 	snap.Warnings = append(snap.Warnings, s.checkLimits(st, addrsKnown)...)
 	snap.Profiles = append([]model.Profile(nil), st.profiles...) // with LimitsOff
@@ -327,11 +354,16 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 	st.hooks, st.hooksErr = access.HookState(ctx, s.r, s.cfg.Chain, s.inChain(), st.dev)
 	if st.hooksErr != nil {
 		warn("cannot check the firewall hooks: %v", st.hooksErr)
+	} else if err := access.CheckHookOrder(ctx, s.r, &st.hooks, s.cfg.Chain, s.inChain(), st.dev, sc.Network); err != nil {
+		warn("cannot check the order of the firewall hooks: %v", err)
 	}
 	snap.Hooks = st.hooks
 	if st.hooksErr == nil && anyLimited(snap.Profiles) {
 		if m := missingHooks(st.hooks); len(m) > 0 {
 			warn("firewall hooks missing (%s): limits may not be enforced, re-apply the firewall", strings.Join(m, ", "))
+		}
+		if l := lateHooks(st.hooks); len(l) > 0 {
+			warn("%s: another rule in %s can accept VPN traffic before the limits; press F to put the limits first", limitsWarnPrefix, strings.Join(l, " and "))
 		}
 	}
 
@@ -369,6 +401,18 @@ func missingHooks(h access.Hooks) []string {
 		m = append(m, "INPUT")
 	}
 	return m
+}
+
+// lateHooks are the chains where another rule accepts VPN traffic before ours.
+func lateHooks(h access.Hooks) []string {
+	var l []string
+	if h.ForwardLate {
+		l = append(l, "FORWARD")
+	}
+	if h.InputLate {
+		l = append(l, "INPUT")
+	}
+	return l
 }
 
 // readStatus parses the status file row by row so one bad CLIENT_LIST row

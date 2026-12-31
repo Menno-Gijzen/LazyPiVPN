@@ -190,7 +190,7 @@ The Server, Profiles and Connected panels are on the left. The details of the se
 | `d` | Revoke the selected profile (confirmation required) |
 | `c` | Show and copy the `scp` command for the profile's `.ovpn` |
 | `q` | Show a QR code of the `.ovpn`. Most inline `.ovpn` files are too large for one QR code; use `c` then |
-| `x` | Remove the `.ovpn` copy from the server (it can only be recreated by adding a new profile) |
+| `x` | Remove the `.ovpn` copy from the server (PiVPN keeps the key and a second copy, `/etc/openvpn/easy-rsa/pki/<name>.ovpn`. To block a device, revoke it) |
 | `v` | Show or hide revoked profiles (hidden by default; they stay in PiVPN's records and their names remain taken) |
 | `F` | Repair missing firewall hooks, limits that no longer match a client's VPN IP, or an unreadable CRL |
 | `T` | Take over hand-written per-client rules |
@@ -256,7 +256,9 @@ lazypivpn is built so it cannot quietly break the firewall you already have.
 <details>
 <summary><b>Full safety model and known limits</b></summary>
 
-- **Hooks at position 1.** Jumps into the tool's chains are inserted at position 1 of `FORWARD`, `DOCKER-USER` (when present) and `INPUT`, so Docker or other tools cannot reorder them away. If hooks go missing, a banner offers a repair (`F`).
+- **Hooks at position 1.** Jumps into the tool's chains are inserted at position 1 of `FORWARD`, `DOCKER-USER` (when present) and `INPUT`, so they run before other rules. Another tool can still insert a rule above them later. lazypivpn checks this at every refresh: if a hook is missing, or another rule can accept VPN traffic first, a banner offers a repair (`F`).
+- **The VPN interface is looked up, not guessed.** The hooks use the interface that holds the server's VPN IP. If its name changes, for example from `tun0` to `tun1`, a banner offers a repair (`F`).
+- **If adding a limited profile fails halfway**, the profile can exist without its limits. The error says so and offers to revoke it.
 - **Persistence.** The tool rewrites only a marked block (`# BEGIN lazypivpn` … `# END lazypivpn`) in `/etc/iptables/rules.v4`. Every firewall change first makes a timestamped backup and validates the new file with `iptables-restore --test`. Only then does it touch the live firewall, and the file is written last. It never calls `netfilter-persistent save` or `reload`.
 - **Never run `netfilter-persistent save` while lazypivpn's chains are live.** It writes the chains into `rules.v4` without the block markers. lazypivpn detects its rules outside the block and refuses every firewall change ("rules.v4 contains lazypivpn rules outside its block") until you fix the file by hand: restore the newest backup from the backup directory, or delete the saved `LAZYPIVPN`/`LAZYPIVPN-IN` lines outside the block.
 - **Stale-plan guards.** A plan is checked against the current state at apply time; if something changed since the preview, it is refused and you start over.
@@ -265,7 +267,7 @@ lazypivpn is built so it cannot quietly break the firewall you already have.
 - **CRL permissions.** PiVPN's revoke copies the new certificate revocation list with root-only permissions, after which OpenVPN refuses *every* client. lazypivpn restores readable permissions right after each revoke, and warns (with an `F` repair) when the CRL is unreadable.
 - **A revoke is verified.** `pivpn revoke` can report success when easy-rsa failed. lazypivpn checks the easy-rsa index and OpenVPN's CRL first, and keeps the client's limits when the certificate is not really revoked.
 - **Limits apply to open connections too.** When you limit a client or remove a target, connections it already had to other hosts stop working.
-- **Limits are checked against the client's VPN IP.** If the IP was changed outside lazypivpn, the profile is marked `[NOT limited]` until you repair it with `F`. Rules saved by v0.1.1 or older are also offered for an update; until then they do not cut open connections.
+- **Limits are checked against the client's VPN IP.** If the IP was changed outside lazypivpn, the profile is marked `[NOT limited]` until you repair it with `F`. `pivpn add -o` also changes the IP, so copy the `.ovpn` from the easy-rsa folder instead. Rules saved by v0.1.1 or older are also offered for an update; until then they do not cut open connections.
 - **Revoking a connected or limited profile restarts OpenVPN briefly**, so the session is dropped immediately. Other connected clients reconnect automatically. Changing a connected full-access profile to limited also restarts OpenVPN when its VPN IP changes, so the device comes back on its fixed IP.
 - **Fixed VPN IPs never collide with live sessions.** A new fixed IP skips every ccd IP, every address a connected client holds (also from the dynamic pool) and the server's own address.
 - **Takeover converts only simple per-client allow-lists** (per-client ACCEPT to host/port, then DROP). Anything else is listed as "can't convert" and left untouched. Before conversion, `rules.v4` and the affected ccd files are backed up. After takeover the client's limits sit in lazypivpn's chains, which are hooked in at the top of `FORWARD`/`DOCKER-USER` (and `INPUT`). Any other hand-written restriction for that client that was placed *before* the converted lines no longer applies to it. Review such rules before taking over.

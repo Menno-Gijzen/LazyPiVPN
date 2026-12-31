@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,6 +28,11 @@ func (s *Service) Apply(ctx context.Context, p model.Plan) (done int, err error)
 	if err := s.checkGuards(p.Guards); err != nil {
 		return 0, err
 	}
+	defer func() {
+		if err != nil && p.AddsLimited != "" && done < len(p.Changes) {
+			err = s.explainHalfAdd(p, done, err)
+		}
+	}()
 	var logErr error
 	var base *string // rules.v4 as the plan's backup saw it
 	for i, c := range p.Changes {
@@ -56,6 +62,23 @@ func (s *Service) Apply(ctx context.Context, p model.Plan) (done int, err error)
 	}
 	s.pruneBackups()
 	return done, logErr
+}
+
+// explainHalfAdd adds to err what a limited profile can reach when the plan
+// that adds it stopped after pivpn had created it.
+func (s *Service) explainHalfAdd(p model.Plan, done int, err error) error {
+	created, fixedIP := false, false
+	for _, c := range p.Changes[:done] {
+		created = created || c.Kind == "command" && slices.Equal(c.Args[:min(2, len(c.Args))], s.b.AddCommand(p.AddsLimited, 1)[:2])
+		fixedIP = fixedIP || c.Kind == "write" && c.Path == s.ccdPath(p.AddsLimited)
+	}
+	switch {
+	case !created:
+		return err
+	case fixedIP:
+		return fmt.Errorf("%w. The profile %s was created and is limited now, but the limits were not saved and are lost at the next reboot", err, p.AddsLimited)
+	}
+	return fmt.Errorf("%w. The profile %s was already created and has full access: its limits do not apply", err, p.AddsLimited)
 }
 
 // checkGuards verifies, before anything runs, that the files the plan was

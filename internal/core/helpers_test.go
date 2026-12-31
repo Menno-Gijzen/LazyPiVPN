@@ -61,7 +61,7 @@ func baseResponses() map[string]sys.FakeResp {
 		journalCmd:                           {Out: journal},
 	}
 	for _, k := range []string{
-		"-S LAZYPIVPN", "-S LAZYPIVPN-IN", "-S DOCKER-USER",
+		"-S", "-S LAZYPIVPN", "-S LAZYPIVPN-IN", "-S DOCKER-USER",
 		"-C FORWARD -i tun0 -j LAZYPIVPN", "-C DOCKER-USER -i tun0 -j LAZYPIVPN",
 		"-C INPUT -i tun0 -j LAZYPIVPN-IN",
 	} {

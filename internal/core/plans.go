@@ -289,13 +289,17 @@ func (s *Service) PlanAddLimited(name string, days int, ip netip.Addr, targets [
 	}
 	ccd := openvpn.CCD{VPNIP: vip, Mask: maskString(st.network.Bits()), SplitTunnel: true, Routes: distinctIPs(targets)}
 	// The limits go live before the profile exists: rules for an IP nobody
-	// holds are harmless, and the device can never connect unconfined.
+	// holds are harmless. pivpn gives the profile an address of its own, which
+	// the limits do not cover until the ccd write: if the plan stops in between,
+	// the profile has full access. Apply's error says so (AddsLimited).
 	changes := fw.around(
 		s.addChange(name, days),
 		model.Change{Kind: "write", Path: s.ccdPath(name), Content: string(ccd.Render()), Perm: 0o644,
 			Summary: fmt.Sprintf("Set VPN IP %s and split tunnel to the allowed targets in %s", vip, s.ccdPath(name))},
 	)
-	return s.newPlan(st, "Add limited profile "+name, changes, true)
+	plan, err := s.newPlan(st, "Add limited profile "+name, changes, true)
+	plan.AddsLimited = name
+	return plan, err
 }
 
 func (s *Service) PlanEditAccess(name string, a model.Access) (model.Plan, error) {
@@ -429,8 +433,10 @@ func (s *Service) PlanRemoveOvpn(name string) (model.Plan, error) {
 		{Kind: "delete", Path: p.OvpnPath, Summary: "Delete " + p.OvpnPath}}}, nil
 }
 
-// PlanRepairHooks re-loads the tool's chains and re-inserts missing jumps
-// (after a reboot or a Docker restart). Limits that no longer match the
+func hooksFine(h access.Hooks) bool { return len(missingHooks(h))+len(lateHooks(h)) == 0 }
+
+// PlanRepairHooks re-loads the tool's chains, re-inserts missing jumps (after a
+// reboot or a Docker restart) and moves bypassed ones back to the top. Limits that no longer match the
 // clients' VPN IPs are regenerated and saved too.
 func (s *Service) PlanRepairHooks() (model.Plan, error) {
 	st, err := s.snapshotState()
@@ -441,7 +447,7 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 	if !st.crl.unreadable {
 		crl = nil
 	}
-	if len(crl) > 0 && (st.hooksErr != nil || accessRefusal(st) != nil || (len(missingHooks(st.hooks)) == 0 && !st.limitsStale)) {
+	if len(crl) > 0 && (st.hooksErr != nil || accessRefusal(st) != nil || (hooksFine(st.hooks) && !st.limitsStale)) {
 		// only the CRL needs repair (or the firewall state is unusable)
 		return model.Plan{Title: "Repair OpenVPN CRL", Changes: crl}, nil
 	}
@@ -451,7 +457,7 @@ func (s *Service) PlanRepairHooks() (model.Plan, error) {
 	if err := accessRefusal(st); err != nil {
 		return model.Plan{}, err
 	}
-	if len(missingHooks(st.hooks)) == 0 && !st.limitsStale {
+	if hooksFine(st.hooks) && !st.limitsStale {
 		return model.Plan{}, errors.New("all firewall hooks are present")
 	}
 	fw, err := s.firewallPlan(st, st.entries(), true)

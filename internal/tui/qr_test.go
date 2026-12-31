@@ -164,5 +164,5 @@ func TestRemoveOvpn_UsesPlanAndDetails(t *testing.T) {
 	s.Profiles[0].OvpnPath = ""
 	b := newTestApp(s)
 	b = press(b, "2", "k")
-	mustContain(t, ansi.Strip(b.View()), "File", "not on Pi (removed)", "re-adding the profile is the only way to get a new file")
+	mustContain(t, ansi.Strip(b.View()), "File", "not on Pi (removed)", "PiVPN keeps a copy in its easy-rsa folder")
 }

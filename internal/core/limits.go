@@ -122,6 +122,9 @@ func (s *Service) checkLimits(st *state, addrsKnown bool) []string {
 	}
 	if !sameLines(have, want) {
 		st.limitsStale = true
+		if d := access.BlockDev(st.rulesV4, s.cfg.Chain); d != "" && d != st.dev {
+			return append(warns, fmt.Sprintf("%s: the saved rules watch interface %s, but the VPN uses %s; press F to repair", limitsWarnPrefix, d, st.dev))
+		}
 		warns = append(warns, limitsWarnPrefix+": the saved rules are out of date (written by an older version, or something changed); press F to update them")
 	}
 	return warns

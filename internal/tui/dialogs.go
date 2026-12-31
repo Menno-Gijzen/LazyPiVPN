@@ -42,7 +42,7 @@ const (
 	dlgConfirm  dlgKind = iota // revoke: y continues to the preview
 	dlgPreview                 // Enter applies, Esc cancels
 	dlgTakeover                // pick a candidate
-	dlgResult                  // outcome, any key closes
+	dlgResult                  // outcome, any key closes (d revokes if revoke is set)
 	dlgStale                   // server changed: Enter makes a new plan
 )
 
@@ -57,6 +57,7 @@ type dialog struct {
 	cands   []access.Candidate
 	cur     int
 	failed  bool
+	revoke  string         // dlgResult: profile that d offers to revoke
 	reopen  func()         // dlgStale: Enter re-enters the flow with a fresh plan
 	stale   bool           // preview came from a stale refusal (intro starts with the notice)
 	save    func() tea.Msg // settings preview: Enter runs this instead of applying a plan
@@ -201,6 +202,9 @@ func (a *app) dialogKey(m tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case dlgResult:
 		a.dlg = nil
+		if k == "d" && d.revoke != "" {
+			a.startRevoke(d.revoke) // asks for confirmation first
+		}
 	case dlgStale:
 		a.dlg = nil
 		if k == "enter" && d.reopen != nil {
@@ -286,8 +290,26 @@ func (a *app) applyDone(m applyDoneMsg) {
 			body = append(body, "No earlier step was applied.")
 		}
 		body = append(body, "The view was refreshed from the server.")
+		half := m.plan.AddsLimited
+		if m.snapErr != nil || !a.isActive(half) {
+			half = ""
+		}
+		if half != "" {
+			body = append(body, "", styErr.Render(half+" exists, but its limits are not complete."),
+				"Press d to revoke it, or any other key to keep it (e sets its limits again).")
+		}
 		a.openResult("Apply failed", true, body...)
+		a.dlg.revoke = half
 	}
+}
+
+func (a *app) isActive(name string) bool {
+	for _, p := range a.snap.Profiles {
+		if p.Name == name && !p.Revoked {
+			return true
+		}
+	}
+	return false
 }
 
 // ---------- rendering ----------

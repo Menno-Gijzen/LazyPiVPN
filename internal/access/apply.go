@@ -43,6 +43,8 @@ func LivePlan(chain, inChain string, rules []Rule) ([]model.Change, error) {
 type Hooks struct {
 	Forward, DockerUser, Input bool
 	DockerUserExists           bool
+	// The jump exists, but another rule accepts VPN traffic before it.
+	ForwardLate, InputLate bool
 }
 
 func checkHookArgs(chain, inChain, dev string) error {
@@ -106,7 +108,7 @@ func HookState(ctx context.Context, r sys.Runner, chain, inChain, dev string) (H
 	return h, nil
 }
 
-// HookPlan inserts the missing jumps at position 1. The chains themselves are
+// HookPlan inserts the missing jumps at position 1 and moves late ones there. The chains themselves are
 // created by the LivePlan restore, so apply that first.
 func HookPlan(h Hooks, chain, inChain, dev string) ([]model.Change, error) {
 	if err := checkHookArgs(chain, inChain, dev); err != nil {
@@ -120,14 +122,30 @@ func HookPlan(h Hooks, chain, inChain, dev string) ([]model.Change, error) {
 			Summary: fmt.Sprintf("Insert jump %s -> %s for %s", parent, target, dev),
 		})
 	}
-	if !h.Forward {
+	// one iptables-restore transaction, so the jump is never absent
+	move := func(parent, target string) {
+		rule := fmt.Sprintf("-i %s -j %s", dev, target)
+		out = append(out, model.Change{
+			Kind:    "command",
+			Args:    []string{"iptables-restore", "--noflush"},
+			Content: fmt.Sprintf("*filter\n-D %s %s\n-I %s 1 %s\nCOMMIT\n", parent, rule, parent, rule),
+			Summary: fmt.Sprintf("Move jump %s -> %s for %s back to the top", parent, target, dev),
+		})
+	}
+	switch {
+	case !h.Forward:
 		add("FORWARD", chain)
+	case h.ForwardLate:
+		move("FORWARD", chain)
 	}
 	if h.DockerUserExists && !h.DockerUser {
 		add("DOCKER-USER", chain)
 	}
-	if !h.Input {
+	switch {
+	case !h.Input:
 		add("INPUT", inChain)
+	case h.InputLate:
+		move("INPUT", inChain)
 	}
 	return out, nil
 }

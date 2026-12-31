@@ -256,3 +256,13 @@ func TestLimits_NoAddrsNoWarning(t *testing.T) {
 		t.Fatalf("%q", w)
 	}
 }
+
+func TestLimits_SecondIfconfigPushWarns(t *testing.T) {
+	e := newEnv(t, nil)
+	if err := e.fsys.WriteFile(guestCCD, []byte(e.read(t, guestCCD)+"ifconfig-push 10.8.0.9 255.255.255.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if w := repairWarnings(e.snapshot(t)); len(w) != 1 || !strings.Contains(w[0], "guest-tablet is NOT limited") {
+		t.Fatalf("%q", w)
+	}
+}

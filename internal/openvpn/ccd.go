@@ -26,7 +26,7 @@ type CCD struct {
 }
 
 // ParseCCD parses a ccd file. SplitTunnel is true only when all three
-// push-remove lines are present; a partial set is kept in Other untouched.
+// push-remove lines are present, and only the last ifconfig-push counts; a partial set is kept in Other untouched.
 func ParseCCD(b []byte) CCD {
 	var c CCD
 	seen := map[string]bool{}
@@ -38,7 +38,8 @@ func ParseCCD(b []byte) CCD {
 		}
 		f := strings.Fields(line)
 		switch {
-		case f[0] == "ifconfig-push" && len(f) == 3 && !c.VPNIP.IsValid():
+		case f[0] == "ifconfig-push" && len(f) == 3:
+			// OpenVPN uses the last one; "pivpn add -o" appends another
 			if ip, err := netip.ParseAddr(f[1]); err == nil {
 				c.VPNIP, c.Mask = ip, f[2]
 				continue

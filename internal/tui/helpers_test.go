@@ -192,7 +192,7 @@ func newSvcEnv(t *testing.T, mutate func(fsys sys.FS, resp map[string]sys.FakeRe
 			"3: tun0    inet 10.8.0.1/24 scope global tun0\n")},
 		"journalctl -u openvpn@server -o short-iso --no-pager --since -180d": {Out: journal},
 	}
-	for _, k := range []string{"-S LAZYPIVPN", "-S LAZYPIVPN-IN", "-S DOCKER-USER",
+	for _, k := range []string{"-S", "-S LAZYPIVPN", "-S LAZYPIVPN-IN", "-S DOCKER-USER",
 		"-C FORWARD -i tun0 -j LAZYPIVPN", "-C DOCKER-USER -i tun0 -j LAZYPIVPN", "-C INPUT -i tun0 -j LAZYPIVPN-IN"} {
 		resp["iptables -w "+k] = ok()
 	}

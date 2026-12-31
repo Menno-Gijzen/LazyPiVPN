@@ -85,6 +85,8 @@ type FileGuard struct {
 type Plan struct {
 	Title   string
 	Changes []Change
+	// AddsLimited is the limited profile this plan creates ("" = none).
+	AddsLimited string
 	// Guards are checked by Apply before any change runs.
 	Guards []FileGuard
 }
