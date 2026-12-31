@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"lazypivpn/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
 )
 
 func typeText(a *app, s string) *app {

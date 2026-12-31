@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 func TestParseStatusV3(t *testing.T) {

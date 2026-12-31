@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"lazypivpn/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
 )
 
 const (

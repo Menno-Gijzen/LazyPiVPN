@@ -1,12 +1,12 @@
 package core
 
 import (
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 	"net/netip"
 	"strings"
 	"testing"
 
-	"lazypivpn/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
 )
 
 func tgt(ip string, proto string, ports ...uint16) model.Target {

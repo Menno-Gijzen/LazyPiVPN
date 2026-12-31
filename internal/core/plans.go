@@ -12,9 +12,9 @@ import (
 	"path"
 	"sort"
 
-	"lazypivpn/internal/access"
-	"lazypivpn/internal/model"
-	"lazypivpn/internal/openvpn"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/access"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/openvpn"
 )
 
 // entry is one limited client in the regenerated firewall.

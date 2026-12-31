@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"lazypivpn/internal/model"
-	"lazypivpn/internal/openvpn"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/openvpn"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 // crlWarnPrefix starts the snapshot warning for an unreadable CRL; the TUI

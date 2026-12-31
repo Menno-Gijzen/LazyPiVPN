@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"lazypivpn/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
 )
 
 const (

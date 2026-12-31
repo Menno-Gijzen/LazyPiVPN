@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 // Cert is one client certificate known to the easy-rsa PKI.

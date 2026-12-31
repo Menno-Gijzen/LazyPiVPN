@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"lazypivpn/internal/backend/detect"
-	"lazypivpn/internal/config"
-	"lazypivpn/internal/model"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/backend/detect"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/config"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 var testNow = time.Date(2026, 12, 30, 20, 30, 0, 0, time.UTC)

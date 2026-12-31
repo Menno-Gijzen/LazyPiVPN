@@ -10,9 +10,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lazypivpn/internal/config"
-	"lazypivpn/internal/core"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/config"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/core"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 const envOverrideReason = "set by the environment; a file change would have no effect"

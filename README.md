@@ -110,9 +110,40 @@ go run ./cmd/lazypivpn --fixture testdata/demo
 - A Linux server with stock **PiVPN using OpenVPN** (tested: Raspberry Pi OS / Debian, arm64).
 - Root access (the firewall, PKI and client config dir are root-owned).
 - `iptables` and `iptables-restore`; `journalctl` for connection history; `pivpn` on `PATH`.
-- Go (see `go.mod`) to build from source.
+- Go (see `go.mod`), only if you build from source or use `go install`.
 
 WireGuard and plain (non-PiVPN) OpenVPN are not supported yet.
+
+### Download a binary (no Go needed)
+
+Available from v0.1.1. Pick the file for your server; `dpkg --print-architecture` tells you which:
+
+| Output | File |
+|---|---|
+| `arm64` | `lazypivpn-linux-arm64` |
+| `armhf` | `lazypivpn-linux-armv6` |
+| `amd64` | `lazypivpn-linux-amd64` |
+
+On the server, for `arm64`:
+
+```sh
+FILE=lazypivpn-linux-arm64
+BASE=https://github.com/Menno-Gijzen/LazyPiVPN/releases/latest/download
+curl -fLO "$BASE/$FILE" && curl -fLO "$BASE/SHA256SUMS"
+sha256sum -c --ignore-missing SHA256SUMS   # must say: OK
+sudo install -m 0755 "$FILE" /usr/local/bin/lazypivpn
+sudo lazypivpn
+```
+
+### With `go install`, on the server itself
+
+Needs v0.1.1 or later, and the Go version from `go.mod`:
+
+```sh
+go install github.com/Menno-Gijzen/LazyPiVPN/cmd/lazypivpn@latest
+sudo install -m 0755 "$(go env GOPATH)/bin/lazypivpn" /usr/local/bin/lazypivpn
+sudo lazypivpn
+```
 
 ### Build and copy to your Pi
 

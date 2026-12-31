@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"lazypivpn/internal/model"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 func argvs(cs []model.Change) []string {

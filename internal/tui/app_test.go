@@ -12,12 +12,12 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lazypivpn/internal/access"
-	"lazypivpn/internal/backend/detect"
-	"lazypivpn/internal/config"
-	"lazypivpn/internal/core"
-	"lazypivpn/internal/model"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/access"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/backend/detect"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/config"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/core"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 var t0 = time.Date(2026, 12, 30, 20, 0, 0, 0, time.UTC)

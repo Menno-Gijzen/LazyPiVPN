@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"lazypivpn/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
 )
 
 func ip(s string) netip.Addr { return netip.MustParseAddr(s) }

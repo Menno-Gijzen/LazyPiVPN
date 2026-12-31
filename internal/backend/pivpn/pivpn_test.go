@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"lazypivpn/internal/config"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/config"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 func setup(t *testing.T, mutate func(string) string) sys.FS {

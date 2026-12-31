@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"lazypivpn/internal/model"
-	"lazypivpn/internal/openvpn"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/openvpn"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 // RuleLine is one rules.v4 line together with the table section it is in.

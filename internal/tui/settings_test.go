@@ -9,9 +9,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lazypivpn/internal/backend/detect"
-	"lazypivpn/internal/config"
-	"lazypivpn/internal/core"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/backend/detect"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/config"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/core"
 )
 
 const settingsPath = "/etc/lazypivpn/.env"

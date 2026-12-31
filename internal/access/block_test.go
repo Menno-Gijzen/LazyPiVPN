@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"lazypivpn/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
 )
 
 func buildBlock(t *testing.T) (string, map[string]model.Access) {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 func TestValidateName(t *testing.T) {

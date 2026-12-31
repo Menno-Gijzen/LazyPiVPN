@@ -1,4 +1,4 @@
-module lazypivpn
+module github.com/Menno-Gijzen/LazyPiVPN
 
 go 1.26.8
 

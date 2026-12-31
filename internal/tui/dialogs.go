@@ -11,9 +11,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"lazypivpn/internal/access"
-	"lazypivpn/internal/core"
-	"lazypivpn/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/access"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/core"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
 )
 
 // planner is what the UI needs from core.Service (a fake in tests).

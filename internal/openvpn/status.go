@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"lazypivpn/internal/model"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 // ParseStatusV3 parses an OpenVPN status-version 3 (tab-separated) file and

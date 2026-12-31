@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"lazypivpn/internal/model"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 // LivePlan applies rules to the running firewall with one atomic

@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	"lazypivpn/internal/backend"
-	"lazypivpn/internal/config"
-	"lazypivpn/internal/openvpn"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/backend"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/config"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/openvpn"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 const (

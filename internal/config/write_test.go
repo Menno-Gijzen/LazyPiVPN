@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 func TestWriteEnv_PreservesCommentsAndOrder(t *testing.T) {

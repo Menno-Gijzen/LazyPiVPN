@@ -1,4 +1,4 @@
-.PHONY: test build pi deploy
+.PHONY: test build pi release deploy
 
 BIN := dist/lazypivpn-linux-arm64
 
@@ -10,6 +10,15 @@ build:
 
 pi:
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/lazypivpn
+
+# Release binaries for GitHub, plus their checksums: dist/release/.
+# armv6 also runs on armv7 (every Pi with a 32-bit OS).
+release: test
+	rm -rf dist/release && mkdir -p dist/release
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/release/lazypivpn-linux-arm64 ./cmd/lazypivpn
+	GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/release/lazypivpn-linux-armv6 ./cmd/lazypivpn
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/release/lazypivpn-linux-amd64 ./cmd/lazypivpn
+	cd dist/release && sha256sum lazypivpn-linux-* > SHA256SUMS
 
 # Copies the arm64 binary to the target named in .env (LAZYPIVPN_DEPLOY_TARGET=user@host).
 deploy: pi

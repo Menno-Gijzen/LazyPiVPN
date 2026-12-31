@@ -11,8 +11,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"lazypivpn/internal/core"
-	"lazypivpn/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/core"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
 )
 
 const (

@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 
-	"lazypivpn/internal/backend"
-	"lazypivpn/internal/backend/pivpn"
-	"lazypivpn/internal/config"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/backend"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/backend/pivpn"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/config"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 // Detect returns the backend selected by cfg.Backend ("auto", "pivpn", "openvpn").

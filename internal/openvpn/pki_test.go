@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 // writeCert generates a throwaway self-signed cert into dir/issued/<name>.crt.

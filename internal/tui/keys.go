@@ -1,6 +1,6 @@
 package tui
 
-import "lazypivpn/internal/model"
+import "github.com/Menno-Gijzen/LazyPiVPN/internal/model"
 
 // hint is one entry of the bottom bar.
 type hint struct{ key, label string }

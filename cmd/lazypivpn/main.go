@@ -12,11 +12,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lazypivpn/internal/backend/detect"
-	"lazypivpn/internal/config"
-	"lazypivpn/internal/core"
-	"lazypivpn/internal/sys"
-	"lazypivpn/internal/tui"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/backend/detect"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/config"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/core"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/tui"
 )
 
 func main() {

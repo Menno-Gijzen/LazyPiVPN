@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"lazypivpn/internal/model"
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 const keepBackups = 20

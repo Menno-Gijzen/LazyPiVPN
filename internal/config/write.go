@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"lazypivpn/internal/sys"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 )
 
 // Update sets one key of the env file. An empty value is written as "KEY=".
