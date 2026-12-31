@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -65,6 +66,7 @@ type form struct {
 
 	profiles []model.Profile
 	network  netip.Prefix
+	lineSlot map[int]int  // body line -> slot, as last drawn (mouse)
 	used     []netip.Addr // VPN IPs a new fixed IP must not take (core.Snapshot.UsedIPs)
 }
 
@@ -354,7 +356,15 @@ func (f *form) view() (lines []string, focus int) {
 	sl := f.slots()
 	f.cursor = max(0, min(f.cursor, len(sl)-1))
 	focused := func(fl *field) bool { return sl[f.cursor].f == fl }
+	f.lineSlot = map[int]int{}
+	// mark records that the next line shows the slot is matches
+	mark := func(is func(slot) bool) {
+		if i := slices.IndexFunc(sl, is); i >= 0 {
+			f.lineSlot[len(lines)] = i
+		}
+	}
 	line := func(fl *field, lab string) {
+		mark(func(s slot) bool { return s.f == fl })
 		if focused(fl) {
 			focus = len(lines)
 		}
@@ -371,6 +381,7 @@ func (f *form) view() (lines []string, focus int) {
 		if sl[f.cursor].toggle {
 			focus = len(lines)
 		}
+		mark(func(s slot) bool { return s.toggle })
 		full, lim := "(•) full access  ( ) limited", "( ) full access  (•) limited"
 		sel := full
 		if f.limited {
@@ -401,6 +412,7 @@ func (f *form) view() (lines []string, focus int) {
 				{&r.ports, "Ports", "e.g. 443,8443,22 (empty = all ports)"},
 				{&r.label, "Label", ""},
 			} {
+				mark(func(s slot) bool { return s.f == p.fl })
 				if focused(p.fl) {
 					focus = len(lines)
 				}
@@ -412,6 +424,7 @@ func (f *form) view() (lines []string, focus int) {
 			}
 		}
 		lines = append(lines, "")
+		mark(func(s slot) bool { return s.add })
 		addLine := "  + add target"
 		if sl[f.cursor].add {
 			focus = len(lines)

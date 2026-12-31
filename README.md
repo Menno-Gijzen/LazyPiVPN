@@ -200,6 +200,8 @@ The Server, Profiles and Connected panels are on the left. The details of the se
 | `?` | Help |
 | `Q` | Quit |
 
+**Mouse.** Click a panel or a row to select it, and click a key hint (in the bottom bar or a dialog) to use it. Form fields are clickable too, and the wheel scrolls lists and previews. To select text in the terminal, hold Shift while dragging (Option in iTerm2).
+
 Inside forms: `tab`/`shift+tab` move between fields, `enter` goes to the review (nothing is applied until you confirm there), `ctrl+d` deletes a target row, `esc` cancels.
 
 ---

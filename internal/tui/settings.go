@@ -42,6 +42,8 @@ type settings struct {
 	rows   []settingsRow
 	cursor int
 	err    string
+	// lineRow maps body lines to rows, as last drawn (mouse).
+	lineRow map[int]int
 }
 
 func (a *app) openSettings() {
@@ -167,9 +169,11 @@ func trimKey(msg, key string) string {
 
 func (s *settings) view(path string) (lines []string, focus int) {
 	lines = append(lines, styDim.Render(" env file: "+path), "")
+	s.lineRow = map[int]int{}
 	for i := range s.rows {
 		r := &s.rows[i]
 		foc := i == s.cursor
+		s.lineRow[len(lines)] = i
 		if foc {
 			focus = len(lines)
 		}

@@ -107,7 +107,7 @@ func run() error {
 	defer signal.Stop(sigs)
 	p := tea.NewProgram(tui.New(svc, tui.WithClientEnv(env), tui.WithSettings(tui.SettingsEnv{
 		FS: fsys, Cfg: cfg, Info: info, Path: envPath, Reload: build,
-	})), tea.WithAltScreen(), tea.WithoutSignalHandler())
+	})), tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithoutSignalHandler())
 	go func() {
 		for range sigs {
 			p.Send(tui.SignalMsg{}) // no-op once the program has ended

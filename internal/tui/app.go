@@ -72,6 +72,9 @@ type app struct {
 	quitAfterApply bool
 	// gen invalidates refreshes that started before an apply finished.
 	gen int
+
+	zones     []zone    // clickable parts of the last frame (see mouse.go)
+	dlgOpened time.Time // when a click last opened a dialog
 }
 
 // New returns the root model.
@@ -138,9 +141,11 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Quit
 	case applyDoneMsg:
 		a.applyDone(m)
+		a.dlgOpened = a.now() // the click that applied may have been a double-click
 		return a, a.afterApply()
 	case settingsDoneMsg:
 		a.settingsDone(m)
+		a.dlgOpened = a.now() // the click that applied may have been a double-click
 		return a, a.afterApply()
 	case spinMsg:
 		if a.applying {
@@ -149,6 +154,8 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyMsg:
 		return a.key(m)
+	case tea.MouseMsg:
+		return a.mouse(m)
 	}
 	return a, nil
 }
@@ -500,26 +507,34 @@ func (a *app) banner() []string {
 	return b
 }
 
-func (a *app) bar() string {
+// bar renders the key hints; y is its screen row, where each hint is clickable.
+func (a *app) bar(y int) string {
 	render := func(h hint) string { return styKey.Render(h.key) + " " + styLabel.Render(h.label) }
 	hs := a.hints()
 	tail := render(hs[len(hs)-2]) + "  " + render(hs[len(hs)-1]) // ? help, Q quit stay visible
 	budget := a.w - lipgloss.Width(tail) - 2
 	var parts []string
 	used := 0
+	at := func(h hint) { a.addKeyZone(used, y, lipgloss.Width(render(h)), h.key) }
 	for _, h := range hs[:len(hs)-2] {
 		r := render(h)
 		if w := lipgloss.Width(r) + 2; used+w > budget && a.w > 0 {
 			break
 		} else {
+			at(h)
 			used += w
 		}
 		parts = append(parts, r)
+	}
+	for _, h := range hs[len(hs)-2:] {
+		at(h)
+		used += lipgloss.Width(render(h)) + 2
 	}
 	return strings.Join(append(parts, tail), "  ")
 }
 
 func (a *app) View() string {
+	a.zones = a.zones[:0]
 	if a.w <= 0 || a.h <= 0 {
 		return "loading…"
 	}
@@ -541,11 +556,11 @@ func (a *app) View() string {
 	}
 	if a.set != nil {
 		body, focus := a.set.view(a.sett.Path)
-		return a.modal("Settings", body, focus, "enter review · tab/↓ next · shift+tab/↑ back · ctrl+u clear · esc discard")
+		return a.modalClick("Settings", body, focus, "enter review · tab/↓ next · shift+tab/↑ back · ctrl+u clear · esc discard", a.set.clickLine)
 	}
 	if a.form != nil {
 		body, focus := a.form.view()
-		return a.modal(a.form.title(), body, focus, a.form.hint())
+		return a.modalClick(a.form.title(), body, focus, a.form.hint(), a.form.clickLine)
 	}
 	if a.w < 40 || a.h < 10 {
 		return fit("window too small", a.w, a.h)
@@ -575,11 +590,19 @@ func (a *app) View() string {
 		a.detailsPanel(rw, detH),
 		a.logPanel(rw, logH),
 	)
+	a.panelZones(1, 0, 0, lw, srvH)
+	a.panelZones(2, len(a.visibleProfiles()), srvH, lw, profH)
+	a.panelZones(3, len(connected(a.snap.Profiles)), srvH+profH, lw, connH)
 	lines := []string{joinH(left, right)}
-	for _, l := range ban {
+	for i, l := range ban {
+		for _, k := range []string{"F", "T"} {
+			if strings.Contains(l, "press "+k) {
+				a.addKeyZone(0, bodyH+i, min(lipgloss.Width(l), a.w), k)
+			}
+		}
 		lines = append(lines, truncate(l, a.w))
 	}
-	lines = append(lines, truncate(a.bar(), a.w))
+	lines = append(lines, truncate(a.bar(a.h-1), a.w))
 	return strings.Join(lines, "\n")
 }
 
@@ -590,6 +613,7 @@ func (a *app) helpView() string {
 		fmt.Fprintf(&b, "%s  %s\n", styKey.Render(fmt.Sprintf("%-6s", h.key)), h.label)
 	}
 	b.WriteString("\n" + styDim.Render("a/l/e/d/D/c/q/x only appear when they apply to the selection.") + "\n")
+	b.WriteString(styDim.Render("Mouse: click a panel, a row or a key hint; the wheel scrolls. Hold Shift to select text.") + "\n")
 	b.WriteString(styDim.Render("Any key closes this help."))
 	return place(a.w, a.h, b.String())
 }

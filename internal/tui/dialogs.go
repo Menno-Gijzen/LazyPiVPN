@@ -333,7 +333,7 @@ func (a *app) isActive(name string) bool {
 // ---------- rendering ----------
 
 // clip shows h lines of lines starting at start.
-func clip(lines []string, start, h int) []string {
+func clip[T any](lines []T, start, h int) []T {
 	if h <= 0 {
 		return nil
 	}
@@ -346,15 +346,21 @@ func clip(lines []string, start, h int) []string {
 
 // modal draws body in a centered box; focus is the body line to keep visible.
 func (a *app) modal(title string, body []string, focus int, hint string) string {
-	return a.modalScroll(title, body, focus, hint, nil)
+	return a.modalScroll(title, body, focus, hint, nil, nil)
+}
+
+// modalClick is modal whose body lines call click(index in body) when clicked.
+func (a *app) modalClick(title string, body []string, focus int, hint string, click func(int)) string {
+	return a.modalScroll(title, body, focus, hint, nil, click)
 }
 
 // modalScroll is modal with an explicit scroll offset (in wrapped lines)
 // instead of following focus.
-func (a *app) modalScroll(title string, body []string, focus int, hint string, scroll *int) string {
+func (a *app) modalScroll(title string, body []string, focus int, hint string, scroll *int, click func(int)) string {
 	w := min(a.w-2, 116)
 	inner := w - 3
 	var lines []string
+	var from []int // body index of each line
 	fl := 0
 	for i, l := range body {
 		if i == focus {
@@ -362,6 +368,7 @@ func (a *app) modalScroll(title string, body []string, focus int, hint string, s
 		}
 		for _, wl := range strings.Split(ansi.Wrap(l, inner, ""), "\n") {
 			lines = append(lines, " "+wl)
+			from = append(from, i)
 		}
 	}
 	maxBody := max(1, a.h-2-2-2)
@@ -371,12 +378,21 @@ func (a *app) modalScroll(title string, body []string, focus int, hint string, s
 			*scroll = max(0, min(*scroll, len(lines)-maxBody))
 			start = *scroll
 		}
-		lines = clip(lines, start, maxBody)
+		lines, from = clip(lines, start, maxBody), clip(from, start, maxBody)
 	} else if scroll != nil {
 		*scroll = 0
 	}
 	lines = append(lines, "", " "+styDim.Render(truncate(hint, inner)))
-	return place(a.w, a.h, box(title, lines, w, len(lines)+2, true))
+	h := len(lines) + 2
+	// where place puts the box: lipgloss gives the odd cell to the right/bottom
+	x, y := max(0, a.w-w)/2, max(0, a.h-h)/2
+	if click != nil {
+		for i, n := range from {
+			a.addZone(x+1, y+1+i, w-2, 1, func() { click(n) })
+		}
+	}
+	a.hintZones(hint, x+2, y+h-2, inner)
+	return place(a.w, a.h, box(title, lines, w, h, true))
 }
 
 const (
@@ -525,7 +541,11 @@ func (a *app) dialogView() string {
 	case dlgConfirm:
 		return a.modal(d.title, d.body, 0, "y continue to the preview · any other key cancels")
 	case dlgResult:
-		return a.modal(d.title, d.body, 0, "press any key")
+		hint := "press any key"
+		if d.revoke != "" {
+			hint = "d revoke · " + hint
+		}
+		return a.modal(d.title, d.body, 0, hint)
 	case dlgStale:
 		return a.modal(d.title, d.body, 0, "Enter review the new plan · any other key cancels")
 	case dlgPreview:
@@ -534,12 +554,14 @@ func (a *app) dialogView() string {
 		if d.save != nil {
 			verb = "save"
 		}
-		return a.modalScroll(d.title, body, 0, "enter "+verb+" · esc cancel · j/k pgup/pgdn scroll", &d.scroll)
+		return a.modalScroll(d.title, body, 0, "enter "+verb+" · esc cancel · j/k pgup/pgdn scroll", &d.scroll, nil)
 	}
 	// takeover
 	body := []string{styWarn.Render(takeoverNote), ""}
 	focus := 0
+	var first []int // body line where each candidate starts
 	for i, c := range d.cands {
+		first = append(first, len(body))
 		mark := "  "
 		if i == d.cur {
 			mark, focus = styKey.Render("▸ "), len(body)
@@ -567,5 +589,11 @@ func (a *app) dialogView() string {
 		}
 		body = append(body, "")
 	}
-	return a.modal(d.title, body, focus, "enter take over the selected client · j/k move · esc cancel")
+	return a.modalClick(d.title, body, focus, "enter take over the selected client · j/k move · esc cancel", func(n int) {
+		for i, f := range first {
+			if n >= f {
+				d.cur = i
+			}
+		}
+	})
 }
