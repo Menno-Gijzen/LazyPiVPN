@@ -4,11 +4,13 @@ Notable changes per release. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+## v0.3.0 - 2027-01-01
+
 ### Added
 
 - `--demo` tries lazypivpn on a made-up server, without root or PiVPN.
 - `--version` prints the version.
-- Release binaries are built on GitHub and signed. See [Verify a download](README.md#verify-a-download).
+- Release binaries are built on GitHub and signed. See [Verify a download](https://github.com/Menno-Gijzen/LazyPiVPN#verify-a-download).
 
 ### Changed
 

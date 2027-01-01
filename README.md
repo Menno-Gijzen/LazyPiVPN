@@ -106,7 +106,7 @@ The demo runs on a made-up server inside a throw-away folder. It needs no root, 
 go run github.com/Menno-Gijzen/LazyPiVPN/cmd/lazypivpn@latest --demo
 ```
 
-Or [download the binary](#download-a-binary-no-go-needed) and run `lazypivpn --demo` without `sudo`. Needs a release newer than v0.2.0.
+Or [download the binary](#download-a-binary-no-go-needed) and run `lazypivpn --demo` without `sudo`. Needs v0.3.0 or later.
 
 ---
 
@@ -144,7 +144,7 @@ sudo lazypivpn
 
 ### Verify a download
 
-Releases after v0.2.0 are built on GitHub and signed. With the [GitHub CLI](https://cli.github.com) you can check that a binary was built by this repository's release workflow:
+Releases from v0.3.0 on are built on GitHub and signed. With the [GitHub CLI](https://cli.github.com) you can check that a binary was built by this repository's release workflow:
 
 ```sh
 gh attestation verify lazypivpn-linux-arm64 --repo Menno-Gijzen/LazyPiVPN \
