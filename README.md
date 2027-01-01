@@ -106,7 +106,7 @@ The demo runs on a made-up server inside a throw-away folder. It needs no root, 
 go run github.com/Menno-Gijzen/LazyPiVPN/cmd/lazypivpn@latest --demo
 ```
 
-Or [download the binary](#download-a-binary-no-go-needed) and run `lazypivpn --demo` without `sudo`. Needs a release newer than v0.2.0.
+Or [download the binary](#download-a-binary-no-go-needed) and run `lazypivpn --demo` without `sudo`. Needs v0.3.0 or later.
 
 ---
 
@@ -140,6 +140,15 @@ curl -fLO "$BASE/$FILE" && curl -fLO "$BASE/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS   # must say: OK
 sudo install -m 0755 "$FILE" /usr/local/bin/lazypivpn
 sudo lazypivpn
+```
+
+### Verify a download
+
+Releases from v0.3.0 on are built on GitHub and signed. With the [GitHub CLI](https://cli.github.com) you can check that a binary was built by this repository's release workflow:
+
+```sh
+gh attestation verify lazypivpn-linux-arm64 --repo Menno-Gijzen/LazyPiVPN \
+  --signer-workflow Menno-Gijzen/LazyPiVPN/.github/workflows/release.yml
 ```
 
 ### With `go install`, on the server itself
@@ -315,6 +324,10 @@ lazypivpn is built so it cannot quietly break the firewall you already have.
 </details>
 
 ---
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, see [SECURITY.md](SECURITY.md). Changes per release are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

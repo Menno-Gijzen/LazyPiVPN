@@ -1,0 +1,85 @@
+name: Release
+
+# Push a tag like v0.3.0 to build, sign and upload the binaries to a draft
+# release. Check the draft, then publish it by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The name ends up in a build command.
+      - name: Tag must look like v1.2.3
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
+
+      - name: Tag must be on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      # No cache: a pull request must not be able to influence a release build.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Test and build
+        run: make release VERSION="$GITHUB_REF_NAME"
+
+      - name: Version must match the tag
+        run: test "$(dist/release/lazypivpn-linux-amd64 --version)" = "lazypivpn $GITHUB_REF_NAME"
+
+      # The part of CHANGELOG.md for this version becomes the release notes.
+      - name: Release notes
+        run: |
+          awk -v v="$GITHUB_REF_NAME" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > dist/notes.md
+          grep -q '[^[:space:]]' dist/notes.md || { echo "CHANGELOG.md has no section for $GITHUB_REF_NAME"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/release/
+            dist/notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # Separate job, so the tests and build never run with write access.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+
+      - name: Sign
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
