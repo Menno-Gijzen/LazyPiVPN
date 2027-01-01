@@ -2,7 +2,8 @@
 
 BIN := dist/lazypivpn-linux-arm64
 # Shown by `lazypivpn --version`. The release workflow passes the tag.
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# A tag name can hold shell characters, so only plain ones are kept.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null | tr -cd 'A-Za-z0-9._-')
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
 test:
