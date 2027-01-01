@@ -371,11 +371,11 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 			st.dev = d
 		}
 	}
-	snap.Warnings = append(snap.Warnings, s.checkLimits(st, addrsKnown)...)
-	snap.Profiles = append([]model.Profile(nil), st.profiles...) // with LimitsOff
+	st.hooks, st.hooksErr = access.HookState(ctx, s.r, s.cfg.Chain, s.inChain(), st.dev)
+	snap.Warnings = append(snap.Warnings, s.checkLimits(st, addrsKnown)...) // needs st.hooks
+	snap.Profiles = append([]model.Profile(nil), st.profiles...)            // with LimitsOff
 
 	// hooks
-	st.hooks, st.hooksErr = access.HookState(ctx, s.r, s.cfg.Chain, s.inChain(), st.dev)
 	if st.hooksErr != nil {
 		warn("cannot check the firewall hooks: %v", st.hooksErr)
 	} else if err := access.CheckHookOrder(ctx, s.r, &st.hooks, s.cfg.Chain, s.inChain(), st.dev, sc.Network); err != nil {

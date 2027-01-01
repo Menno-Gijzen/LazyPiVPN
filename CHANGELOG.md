@@ -11,6 +11,7 @@ Notable changes per release. Versions follow [semantic versioning](https://semve
 ### Fixed
 
 - Limited profiles work on a fresh PiVPN. Adding one was refused with "rules.v4 has no *filter table with COMMIT".
+- Limits for published Docker ports now survive a reboot when Docker was installed after the firewall rules were saved. Press `F` when lazypivpn offers to update the saved rules.
 
 ## v0.3.0 - 2027-01-01
 

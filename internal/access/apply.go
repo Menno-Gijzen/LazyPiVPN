@@ -181,7 +181,7 @@ func PersistPlan(fsys sys.FS, rulesV4Path, block, backupDir string, now time.Tim
 		return Persist{}, err
 	}
 	if HasDockerUser(old) && !hasDockerUserJump(block) {
-		return Persist{}, errors.New("rules.v4 declares DOCKER-USER but the block has no DOCKER-USER jump: render it with dockerUser=true")
+		return Persist{}, errors.New("rules.v4 declares DOCKER-USER but the block has no DOCKER-USER jump: render it with DockerUserFor")
 	}
 	write := "Write lazypivpn block to " + rulesV4Path
 	if !hasFilterTable(old) {

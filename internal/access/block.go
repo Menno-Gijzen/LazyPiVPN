@@ -74,12 +74,41 @@ func renderRule(r Rule, chain, inChain string) (string, error) {
 	return b.String(), nil
 }
 
-// RenderBlock renders the marked rules.v4 block (iptables-save syntax). With
-// dockerUser it also hooks DOCKER-USER (the caller sets it when rules.v4
-// declares that chain, see HasDockerUser): after a reboot dockerd puts its
-// FORWARD jumps above ours, so only a DOCKER-USER jump keeps limited clients
-// away from published container ports.
-func RenderBlock(chain, inChain, dev string, rules []Rule, dockerUser bool) (string, error) {
+// DockerUser says what the block does with Docker's DOCKER-USER chain. After a
+// reboot dockerd puts its FORWARD jumps above ours, so only a jump in
+// DOCKER-USER keeps limited clients away from published container ports.
+type DockerUser int
+
+const (
+	DockerNone DockerUser = iota // no Docker: no jump
+	DockerJump                   // rules.v4 declares the chain: add the jump
+	DockerAdd                    // rules.v4 does not: declare it in the block too
+)
+
+// DockerUserFor picks the DockerUser for rulesV4; live is whether the running
+// firewall has the chain. A chain that the block declared before stays, so
+// that the jump survives while Docker is stopped.
+func DockerUserFor(rulesV4 []byte, live bool) DockerUser {
+	lines := strings.Split(string(rulesV4), "\n")
+	outside, ours := lines, false
+	if start, end, err := blockRange(lines); err == nil && start >= 0 {
+		outside = slices.Concat(lines[:start], lines[end+1:])
+		ours = slices.ContainsFunc(lines[start:end], func(l string) bool {
+			return strings.HasPrefix(strings.TrimSpace(l), ":DOCKER-USER ")
+		})
+	}
+	switch {
+	case HasDockerUser([]byte(strings.Join(outside, "\n"))):
+		return DockerJump
+	case live || ours:
+		return DockerAdd
+	}
+	return DockerNone
+}
+
+// RenderBlock renders the marked rules.v4 block (iptables-save syntax).
+// docker comes from DockerUserFor.
+func RenderBlock(chain, inChain, dev string, rules []Rule, docker DockerUser) (string, error) {
 	if err := checkChains(chain, inChain); err != nil {
 		return "", err
 	}
@@ -89,8 +118,11 @@ func RenderBlock(chain, inChain, dev string, rules []Rule, dockerUser bool) (str
 	var b strings.Builder
 	b.WriteString(beginMarker + "\n")
 	fmt.Fprintf(&b, ":%s - [0:0]\n:%s - [0:0]\n", chain, inChain)
+	if docker == DockerAdd { // dockerd keeps an existing chain and its rules
+		b.WriteString(":DOCKER-USER - [0:0]\n")
+	}
 	fmt.Fprintf(&b, "-I FORWARD 1 -i %s -j %s\n", dev, chain)
-	if dockerUser {
+	if docker != DockerNone {
 		fmt.Fprintf(&b, "-I DOCKER-USER 1 -i %s -j %s\n", dev, chain)
 	}
 	fmt.Fprintf(&b, "-I INPUT 1 -i %s -j %s\n", dev, inChain)

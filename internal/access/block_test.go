@@ -37,7 +37,7 @@ func buildBlock(t *testing.T) (string, map[string]model.Access) {
 		}
 		all = append(all, r...)
 	}
-	blk, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", all, false)
+	blk, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", all, DockerNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestBlock_RoundTrip(t *testing.T) {
 		t.Errorf("outside bytes changed")
 	}
 	// replacing with a different block keeps one block and the outside bytes
-	empty, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, false)
+	empty, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, DockerNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,11 +153,11 @@ func TestParseBlock_NoBlockAndQuoting(t *testing.T) {
 }
 
 func TestRenderBlock_DockerUser(t *testing.T) {
-	without, _ := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, false)
+	without, _ := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, DockerNone)
 	if strings.Contains(without, "DOCKER-USER") {
 		t.Errorf("unexpected DOCKER-USER:\n%s", without)
 	}
-	with, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, true)
+	with, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, DockerJump)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestRenderBlock_RejectsUnsafeTokens(t *testing.T) {
 		{Chain: "LAZYPIVPN", Spec: nil},
 	}
 	for i, r := range bad {
-		if _, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", []Rule{r}, false); err == nil {
+		if _, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", []Rule{r}, DockerNone); err == nil {
 			t.Errorf("case %d accepted by RenderBlock", i)
 		}
 		if _, err := LivePlan("LAZYPIVPN", "LAZYPIVPN-IN", []Rule{r}); err == nil {
@@ -199,7 +199,7 @@ func TestRenderBlock_RejectsUnsafeTokens(t *testing.T) {
 		}
 	}
 	ok := Rule{Chain: "LAZYPIVPN", Spec: []string{"-m", "comment", "--comment", "lazypivpn:x:two words", "-j", "DROP"}}
-	if _, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", []Rule{ok}, false); err != nil {
+	if _, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", []Rule{ok}, DockerNone); err != nil {
 		t.Errorf("spaces in comment rejected: %v", err)
 	}
 }
@@ -213,7 +213,7 @@ func TestRenderBlock_RejectsUnsafeNames(t *testing.T) {
 		{"LAZYPIVPN", "LAZYPIVPN-IN", ""},
 		{"", "LAZYPIVPN-IN", "tun0"},
 	} {
-		if _, err := RenderBlock(c[0], c[1], c[2], nil, false); err == nil {
+		if _, err := RenderBlock(c[0], c[1], c[2], nil, DockerNone); err == nil {
 			t.Errorf("%v accepted", c)
 		}
 	}
@@ -317,7 +317,7 @@ func TestCheckOutsideBlock(t *testing.T) {
 		t.Fatalf("saved live chains: %v", err)
 	}
 	// ... and the same with a (stale) block added back by a later plan
-	blk, _ := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, true)
+	blk, _ := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, DockerJump)
 	withBlock, err := ReplaceBlock([]byte(savedRules), blk)
 	if err != nil {
 		t.Fatal(err)
@@ -391,5 +391,36 @@ func TestReplaceBlock_AddsMissingFilterTable(t *testing.T) {
 		if got, err := ReplaceBlock([]byte(old), blk); err == nil {
 			t.Errorf("%q accepted:\n%s", old, got)
 		}
+	}
+}
+
+// Docker runs, but rules.v4 was saved without its chain: the block must bring
+// the chain, or the limits are gone for published ports after a reboot.
+func TestRenderBlock_KeepsDockerJump(t *testing.T) {
+	const noDocker = "*nat\nCOMMIT\n"
+	if d := DockerUserFor([]byte(noDocker), false); d != DockerNone {
+		t.Errorf("without Docker: %v", d)
+	}
+	blk, err := RenderBlock("C", "C-IN", "tun0", nil, DockerUserFor([]byte(noDocker), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl, jump := strings.Index(blk, "\n:DOCKER-USER - [0:0]\n"), strings.Index(blk, "\n-I DOCKER-USER 1 -i tun0 -j C\n")
+	if decl < 0 || jump < decl {
+		t.Fatalf("block:\n%s", blk)
+	}
+	file, err := ReplaceBlock([]byte(noDocker), blk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, live := range []bool{true, false} { // also while Docker is stopped
+		if again, _ := RenderBlock("C", "C-IN", "tun0", nil, DockerUserFor(file, live)); again != blk {
+			t.Errorf("live=%v changes the block:\n%s", live, again)
+		}
+	}
+	// declared by the file itself: never twice
+	declared := strings.Replace(string(file), "*filter\n", "*filter\n:DOCKER-USER - [0:0]\n", 1)
+	if d := DockerUserFor([]byte(declared), true); d != DockerJump {
+		t.Errorf("declared outside the block: %v", d)
 	}
 }
