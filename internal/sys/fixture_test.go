@@ -104,3 +104,22 @@ func TestFixtureRunner_AddShowsUpInIndex(t *testing.T) {
 		t.Fatalf("index:\n%q", b)
 	}
 }
+
+func TestFixtureRunner_RestoreOvpn(t *testing.T) {
+	dir := t.TempDir()
+	f := &FixtureRunner{Dir: dir}
+	ctx := context.Background()
+	if _, err := f.Run(ctx, "pivpn", "add", "-o", "-n", "tv"); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "home/pi/ovpns/tv.ovpn")
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Run(ctx, "install", "-m", "640", "/etc/openvpn/easy-rsa/pki/tv.ovpn", "/home/pi/ovpns/tv.ovpn"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst); err != nil {
+		t.Fatal(err)
+	}
+}

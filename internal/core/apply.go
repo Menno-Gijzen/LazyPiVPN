@@ -18,7 +18,8 @@ import (
 const keepBackups = 20
 
 // Apply runs the plan's changes in order and stops at the first error. It
-// returns how many changes succeeded; each is appended to the change log. A
+// returns how many changes succeeded (an Always change that runs after a
+// failure is not counted); each is appended to the change log. A
 // rules.v4 backup in the plan carries the file the plan was built from: if
 // rules.v4 differs when that change is reached, the plan is stale and Apply
 // aborts before anything touches rules.v4. The same content is checked again
@@ -36,7 +37,7 @@ func (s *Service) Apply(ctx context.Context, p model.Plan) (done int, err error)
 	var logErr error
 	var base *string // rules.v4 as the plan's backup saw it
 	for i, c := range p.Changes {
-		if err := ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil && (i == 0 || !c.Always) {
 			return i, err
 		}
 		if s.isRulesBackup(c) {
@@ -52,7 +53,15 @@ func (s *Service) Apply(ctx context.Context, p model.Plan) (done int, err error)
 			}
 		}
 		if err := s.applyOne(ctx, c); err != nil {
-			return i, fmt.Errorf("%s: %w", c.Summary, err)
+			err = fmt.Errorf("%s: %w", c.Summary, err)
+			if i+1 < len(p.Changes) && p.Changes[i+1].Always {
+				next := p.Changes[i+1]
+				if nerr := s.applyOne(context.WithoutCancel(ctx), next); nerr != nil {
+					return i, fmt.Errorf("%w. This failed too, so limits may not apply: %s: %w", err, next.Summary, nerr)
+				}
+				s.logChange(p.Title, next) // best effort: err matters more
+			}
+			return i, err
 		}
 		done = i + 1
 		// a failing log must not leave the plan half applied: finish, then report

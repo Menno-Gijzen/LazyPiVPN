@@ -49,7 +49,7 @@ func TestRemoveOvpn_TextIsHonest(t *testing.T) {
 	s := fixtureSnap()
 	s.Profiles[0].OvpnPath = ""
 	v := press(newTestApp(s), "2", "k").View()
-	mustContain(t, v, "PiVPN keeps a copy in its easy-rsa folder")
+	mustContain(t, v, "press o to restore it")
 	b, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)

@@ -83,6 +83,9 @@ type Change struct {
 	// e.g. `iptables -D` of a rule that is already gone. The applier ignores
 	// exit 1 for these (any other failure still aborts).
 	TolerateExit1 bool
+	// Always marks a change that repairs what the change before it does. It
+	// also runs when that one failed or the plan was cancelled.
+	Always bool
 }
 
 // FileGuard is a precondition on a file: Apply refuses to run the plan, before

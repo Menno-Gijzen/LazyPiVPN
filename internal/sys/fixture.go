@@ -63,6 +63,20 @@ func (f *FixtureRunner) RunStdin(_ context.Context, stdin string, name string, a
 			if err := f.add(args[2], args[len(args)-1]); err != nil {
 				return nil, err
 			}
+		case len(args) == 4 && args[0] == "add": // add -o -n <name>
+			if err := f.writeOvpn(args[3]); err != nil {
+				return nil, err
+			}
+		}
+	case "install": // install <options> <source> <destination>
+		if len(args) >= 2 {
+			b, err := os.ReadFile(filepath.Join(f.Dir, args[len(args)-2]))
+			if err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(f.Dir, args[len(args)-1]), b, 0o600); err != nil {
+				return nil, err
+			}
 		}
 	}
 	f.mu.Lock()
@@ -97,11 +111,21 @@ func (f *FixtureRunner) add(name, days string) error {
 	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		return err
 	}
-	dir := filepath.Join(f.Dir, fixtureOvpns)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+	return f.writeOvpn(name)
+}
+
+// writeOvpn puts a placeholder .ovpn in both places where pivpn leaves one.
+func (f *FixtureRunner) writeOvpn(name string) error {
+	for _, d := range []string{fixtureOvpns, filepath.Dir(fixtureIndex)} {
+		dir := filepath.Join(f.Dir, d)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+".ovpn"), []byte("# demo profile, not a real config\n"), 0o600); err != nil {
+			return err
+		}
 	}
-	return os.WriteFile(filepath.Join(dir, name+".ovpn"), []byte("# demo profile, not a real config\n"), 0o600)
+	return nil
 }
 
 // revoke marks name's certificate revoked in the copied easy-rsa index, so the

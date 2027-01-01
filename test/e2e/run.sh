@@ -278,6 +278,11 @@ t_restore() {
   srv sh -c 'rm /etc/openvpn/easy-rsa/pki/tv.ovpn'
   refresh; pick tv; keys x; apply; keys o; apply
   must_connect tv tv; reaches tv $NAS:80; blocked tv $NAS:81
+  if srv test -e /home/pi/ovpns/phone.ovpn; then # made again, it must keep its password
+    srv rm /home/pi/ovpns/phone.ovpn /etc/openvpn/easy-rsa/pki/phone.ovpn
+    refresh; pick phone; keys o; apply
+    srv grep -q 'BEGIN ENCRYPTED PRIVATE KEY' /home/pi/ovpns/phone.ovpn && ok "phone still has a password" || bad "phone lost its password"
+  fi
 }
 
 t_restart() {

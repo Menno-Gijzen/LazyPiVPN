@@ -49,10 +49,11 @@ func (f *fakePlanner) PlanAddLimited(n string, d int, pw string, ip netip.Addr, 
 func (f *fakePlanner) PlanEditAccess(n string, a model.Access) (model.Plan, error) {
 	return f.rec("edit", n, a)
 }
-func (f *fakePlanner) PlanRevoke(n string) (model.Plan, error)     { return f.rec("revoke", n) }
-func (f *fakePlanner) PlanRemoveOvpn(n string) (model.Plan, error) { return f.rec("removeOvpn", n) }
-func (f *fakePlanner) PlanDisconnect(n string) (model.Plan, error) { return f.rec("disconnect", n) }
-func (f *fakePlanner) PlanRepairHooks() (model.Plan, error)        { return f.rec("repair") }
+func (f *fakePlanner) PlanRevoke(n string) (model.Plan, error)      { return f.rec("revoke", n) }
+func (f *fakePlanner) PlanRemoveOvpn(n string) (model.Plan, error)  { return f.rec("removeOvpn", n) }
+func (f *fakePlanner) PlanRestoreOvpn(n string) (model.Plan, error) { return f.rec("restoreOvpn", n) }
+func (f *fakePlanner) PlanDisconnect(n string) (model.Plan, error)  { return f.rec("disconnect", n) }
+func (f *fakePlanner) PlanRepairHooks() (model.Plan, error)         { return f.rec("repair") }
 func (f *fakePlanner) PlanTakeover(c access.Candidate) (model.Plan, error) {
 	return f.rec("takeover", c.Name)
 }

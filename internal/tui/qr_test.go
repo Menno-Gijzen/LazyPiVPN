@@ -164,5 +164,24 @@ func TestRemoveOvpn_UsesPlanAndDetails(t *testing.T) {
 	s.Profiles[0].OvpnPath = ""
 	b := newTestApp(s)
 	b = press(b, "2", "k")
-	mustContain(t, ansi.Strip(b.View()), "File", "not on Pi (removed)", "PiVPN keeps a copy in its easy-rsa folder")
+	mustContain(t, ansi.Strip(b.View()), "File", "not on the Pi", "press o to restore it")
+}
+
+func TestRestoreOvpn_OnlyWhenFileIsMissing(t *testing.T) {
+	f := &fakePlanner{plan: samplePlan()}
+	a := scpApp(nil)
+	a.pl = f
+	a = press(a, "2", "k", "o") // has an .ovpn
+	if len(f.plans) != 0 || a.dlg != nil {
+		t.Fatalf("o must be hidden: plans=%v", f.plans)
+	}
+	a = press(a, "j", "j") // guest-tablet: no .ovpn
+	mustContain(t, ansi.Strip(a.View()), "restore .ovpn")
+	a = press(a, "o")
+	if len(f.plans) != 1 || f.plans[0] != "restoreOvpn" || f.lastArgs[0] != "guest-tablet" {
+		t.Fatalf("plans=%v args=%v", f.plans, f.lastArgs)
+	}
+	if a.dlg == nil || a.dlg.kind != dlgPreview || f.applies != 0 {
+		t.Fatal("o must open a preview and apply nothing")
+	}
 }

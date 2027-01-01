@@ -6,6 +6,7 @@ Notable changes per release. Versions follow [semantic versioning](https://semve
 
 ### Added
 
+- Restore a missing `.ovpn` file with `o`. The profile keeps its certificate, VPN IP and limits.
 - Optional password when adding a profile, so a copied `.ovpn` file is not enough to connect.
 
 ### Fixed
