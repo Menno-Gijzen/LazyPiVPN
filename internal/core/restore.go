@@ -47,7 +47,7 @@ func (s *Service) PlanRestoreOvpn(name string) (model.Plan, error) {
 	}
 	// "pivpn add -o" appends a new VPN IP to the ccd file, and OpenVPN uses the
 	// last one: put the file back right away, or the limits miss the device.
-	ccd := model.Change{Path: s.ccdPath(name)}
+	ccd := model.Change{Path: s.ccdPath(name), Always: true}
 	raw, err := s.fsys.ReadFile(ccd.Path)
 	switch {
 	case err == nil:

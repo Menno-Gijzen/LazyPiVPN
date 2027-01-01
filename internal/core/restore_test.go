@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,5 +155,53 @@ func TestPlanRestoreOvpn_Refuses(t *testing.T) {
 	e.now = testNow.AddDate(10, 0, 0)
 	if _, err := e.svc.PlanRestoreOvpn("guest-tablet"); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Errorf("expired: err = %v", err)
+	}
+}
+
+// remakeRunner acts like "pivpn add -o": it appends a new VPN IP to the ccd
+// file, and then fails or is cancelled.
+type remakeRunner struct {
+	sys.Runner
+	after func() error
+}
+
+func (r remakeRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if strings.Join(append([]string{name}, args...), " ") == remakeCmd {
+		return nil, r.after()
+	}
+	return r.Runner.Run(ctx, name, args...)
+}
+
+func TestPlanRestoreOvpn_FailedRemakeKeepsVPNIP(t *testing.T) {
+	for _, how := range []string{"fails", "cancelled", "both"} {
+		t.Run(how, func(t *testing.T) {
+			e := restoreEnv(t, remakeFiles())
+			before := e.read(t, guestCCD)
+			p, err := e.svc.PlanRestoreOvpn("guest-tablet")
+			if err != nil {
+				t.Fatal(err)
+			}
+			allowCommands(e, p)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e.svc.r = remakeRunner{e.svc.r, func() error {
+				if err := e.fsys.WriteFile(guestCCD, []byte(before+"ifconfig-push 10.8.0.9 255.255.255.0\n"), 0o644); err != nil {
+					return err
+				}
+				if how != "fails" {
+					cancel()
+				}
+				if how != "cancelled" {
+					return errors.New("pivpn broke")
+				}
+				return nil
+			}}
+			if _, err := e.svc.Apply(ctx, p); err == nil {
+				t.Error("the failure is not reported")
+			}
+			if got := e.read(t, guestCCD); got != before {
+				t.Errorf("the limits miss the device, ccd:\n%s", got)
+			}
+		})
 	}
 }
