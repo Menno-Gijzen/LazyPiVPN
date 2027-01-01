@@ -151,7 +151,7 @@ func (s *Service) firewallPlan(st *state, entries map[string]entry, withHooks bo
 	if !bytes.Equal(old, st.rulesV4) {
 		return fw, fmt.Errorf("%s changed since the last refresh; refresh and retry", rulesV4Path)
 	}
-	block, err := access.RenderBlock(s.cfg.Chain, s.inChain(), st.dev, rules, access.HasDockerUser(st.rulesV4))
+	block, err := access.RenderBlock(s.cfg.Chain, s.inChain(), st.dev, rules, access.DockerUserFor(st.rulesV4, st.hooks.DockerUserExists))
 	if err != nil {
 		return fw, err
 	}

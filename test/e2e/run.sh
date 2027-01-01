@@ -290,6 +290,33 @@ t_restart() {
   start_ui
 }
 
+# What dockerd does to the firewall when it starts: it keeps an existing
+# DOCKER-USER chain and puts its own jumps at the top of FORWARD. Port 81 on the
+# NAS stands for a published container port.
+start_docker() {
+  srv sh -ec '
+    iptables -N DOCKER-USER 2>/dev/null || true
+    iptables -N DOCKER-FORWARD
+    iptables -A DOCKER-FORWARD -d '"$NAS"' -p tcp --dport 81 -j ACCEPT
+    iptables -I FORWARD -j DOCKER-FORWARD
+    iptables -I FORWARD -j DOCKER-USER'
+}
+
+t_docker() {
+  say "Docker on the server"
+  start_docker
+  reaches tv $NAS:81 # proves that Docker's rules go around the limits
+  refresh; see "press F"; keys F; apply
+  blocked tv $NAS:81
+  srv tmux kill-server || true
+  docker restart "$SRV" >/dev/null
+  wait_for 30 srv systemctl is-active openvpn@server || die "OpenVPN does not start after a restart"
+  start_docker
+  must_connect tv tv
+  reaches tv $NAS:80; blocked tv $NAS:81
+  start_ui
+}
+
 t_revoke() {
   say "Revoke a profile"
   must_connect laptop laptop # the same file must stop working below
@@ -315,4 +342,5 @@ t_disconnect
 t_password
 t_restore
 t_restart
+t_docker
 t_revoke
