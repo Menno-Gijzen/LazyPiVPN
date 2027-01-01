@@ -80,7 +80,8 @@ type Change struct {
 	// Perm is the file mode for "write" changes (0 = caller's default).
 	Perm fs.FileMode
 	// TolerateExit1 marks a "command" whose exit status 1 is not a failure,
-	// e.g. `iptables -D` of a rule that is already gone. The applier ignores
+	// e.g. `iptables -D` of a rule that is already gone, or `killall` of a
+	// program that does not run. The applier ignores
 	// exit 1 for these (any other failure still aborts).
 	TolerateExit1 bool
 	// Always marks a change that repairs what the change before it does. It

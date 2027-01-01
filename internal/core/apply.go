@@ -76,13 +76,14 @@ func (s *Service) Apply(ctx context.Context, p model.Plan) (done int, err error)
 // explainHalfAdd adds to err what a limited profile can reach when the plan
 // that adds it stopped after pivpn had created it.
 func (s *Service) explainHalfAdd(p model.Plan, done int, err error) error {
-	created, fixedIP := false, false
+	created, fixedIP, saved := false, false, false
 	for _, c := range p.Changes[:done] {
 		created = created || c.Kind == "command" && slices.Equal(c.Args[:min(2, len(c.Args))], s.b.AddCommand(p.AddsLimited, 1, false)[:2])
 		fixedIP = fixedIP || c.Kind == "write" && c.Path == s.ccdPath(p.AddsLimited)
+		saved = saved || c.Kind == "write" && c.Path == rulesV4Path
 	}
 	switch {
-	case !created:
+	case !created, saved: // saved: only Pi-hole's client names were left
 		return err
 	case fixedIP:
 		return fmt.Errorf("%w. The profile %s was created and is limited now, but the limits were not saved and are lost at the next reboot", err, p.AddsLimited)
@@ -163,9 +164,10 @@ func (s *Service) applyOne(ctx context.Context, c model.Change) error {
 			out, err = s.r.Run(ctx, c.Args[0], c.Args[1:]...)
 		}
 		if err != nil && c.TolerateExit1 {
-			// iptables -D of a rule that is already gone: exit 1 with these messages
+			// iptables -D of a rule that is already gone, or killall without such a
+			// process: exit 1 with these messages
 			if code, ok := sys.ExitCode(err); ok && code == 1 &&
-				(bytes.Contains(out, []byte("does not exist")) || bytes.Contains(out, []byte("Bad rule"))) {
+				(bytes.Contains(out, []byte("does not exist")) || bytes.Contains(out, []byte("Bad rule")) || bytes.Contains(out, []byte("no process found"))) {
 				return nil
 			}
 		}

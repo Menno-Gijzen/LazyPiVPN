@@ -163,8 +163,8 @@ func (s *Service) firewallPlan(st *state, entries map[string]entry, withHooks bo
 func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
 // newPlan assembles a plan and its guards: rules.v4 as the snapshot saw it
-// (for plans that touch the firewall) and every ccd file the plan writes or
-// deletes, as read now.
+// (for plans that touch the firewall) and every ccd file and Pi-hole names file
+// the plan writes or deletes, as read now.
 func (s *Service) newPlan(st *state, title string, changes []model.Change, firewall bool) (model.Plan, error) {
 	p := model.Plan{Title: title, Changes: changes}
 	if firewall {
@@ -172,7 +172,7 @@ func (s *Service) newPlan(st *state, title string, changes []model.Change, firew
 	}
 	seen := map[string]bool{}
 	for _, c := range changes {
-		if (c.Kind != "write" && c.Kind != "delete") || path.Dir(c.Path) != s.b.Paths().CCDDir || seen[c.Path] {
+		if (c.Kind != "write" && c.Kind != "delete") || (path.Dir(c.Path) != s.b.Paths().CCDDir && c.Path != s.b.ClientNamesPath()) || seen[c.Path] {
 			continue
 		}
 		seen[c.Path] = true
@@ -308,7 +308,11 @@ func (s *Service) PlanAddLimited(name string, days int, password string, ip neti
 		model.Change{Kind: "write", Path: s.ccdPath(name), Content: string(ccd.Render()), Perm: 0o644,
 			Summary: fmt.Sprintf("Set VPN IP %s and split tunnel to the allowed targets in %s", vip, s.ccdPath(name))},
 	)
-	plan, err := s.newPlan(st, "Add limited profile "+name, changes, true)
+	names, err := s.nameChanges(name, vip, true)
+	if err != nil {
+		return model.Plan{}, err
+	}
+	plan, err := s.newPlan(st, "Add limited profile "+name, append(changes, names...), true)
 	plan.AddsLimited = name
 	return plan, err
 }
@@ -372,6 +376,13 @@ func (s *Service) PlanEditAccess(name string, a model.Access) (model.Plan, error
 	if err != nil {
 		return model.Plan{}, err
 	}
+	if cc.VPNIP.IsValid() {
+		names, err := s.nameChanges(name, cc.VPNIP, false)
+		if err != nil {
+			return model.Plan{}, err
+		}
+		tail = append(tail, names...)
+	}
 	return s.newPlan(st, "Change access of "+name, append(fw.around(changes...), tail...), true)
 }
 
@@ -422,6 +433,12 @@ func (s *Service) PlanRevoke(name string) (model.Plan, error) {
 	if p.OvpnPath != "" {
 		changes = append(changes, model.Change{Kind: "delete", Path: p.OvpnPath, Summary: "Delete " + p.OvpnPath})
 	}
+	// pivpn only removes the name when it is listed with the current VPN IP
+	names, err := s.nameChanges(name, netip.Addr{}, false)
+	if err != nil {
+		return model.Plan{}, err
+	}
+	changes = append(changes, names...)
 	return s.newPlan(st, "Revoke profile "+name, changes, p.Access.Limited)
 }
 

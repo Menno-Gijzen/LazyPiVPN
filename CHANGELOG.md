@@ -13,6 +13,7 @@ Notable changes per release. Versions follow [semantic versioning](https://semve
 
 - Limited profiles work on a fresh PiVPN. Adding one was refused with "rules.v4 has no *filter table with COMMIT".
 - Limits for published Docker ports now survive a reboot when Docker was installed after the firewall rules were saved. Press `F` when lazypivpn offers to update the saved rules.
+- Pi-hole shows the right name for a profile after lazypivpn gives it another VPN IP, and a revoked profile's name is always removed. To correct the name of an existing limited profile, open `e` and confirm it.
 
 ## v0.3.0 - 2027-01-01
 

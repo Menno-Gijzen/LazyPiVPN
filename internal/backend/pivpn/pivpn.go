@@ -138,3 +138,13 @@ func (p *PiVPN) RestoreOvpnCommand(name string) []string {
 func (p *PiVPN) RemakeOvpnCommand(name string) []string {
 	return []string{"pivpn", "add", "-o", "-n", name}
 }
+
+// ClientNamesPath, ClientHostName and ReloadNamesCommand are what makeOVPN.sh
+// and removeOVPN.sh use.
+func (p *PiVPN) ClientNamesPath() string { return "/etc/pivpn/hosts.openvpn" }
+
+func (p *PiVPN) ClientHostName(name string) string { return name + ".pivpn" }
+
+func (p *PiVPN) ReloadNamesCommand() []string {
+	return []string{"killall", "-SIGHUP", "pihole-FTL"}
+}

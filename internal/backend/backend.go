@@ -28,4 +28,11 @@ type Backend interface {
 	// RemakeOvpnCommand returns the argv that makes the .ovpn file again for
 	// the existing certificate.
 	RemakeOvpnCommand(name string) []string
+	// ClientNamesPath is the hosts file with the clients' names for Pi-hole. It
+	// exists only when the backend was set up with Pi-hole.
+	ClientNamesPath() string
+	// ClientHostName is the client's name in that file.
+	ClientHostName(name string) string
+	// ReloadNamesCommand returns the argv that makes Pi-hole read it again.
+	ReloadNamesCommand() []string
 }
