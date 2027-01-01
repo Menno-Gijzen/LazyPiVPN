@@ -74,12 +74,41 @@ func renderRule(r Rule, chain, inChain string) (string, error) {
 	return b.String(), nil
 }
 
-// RenderBlock renders the marked rules.v4 block (iptables-save syntax). With
-// dockerUser it also hooks DOCKER-USER (the caller sets it when rules.v4
-// declares that chain, see HasDockerUser): after a reboot dockerd puts its
-// FORWARD jumps above ours, so only a DOCKER-USER jump keeps limited clients
-// away from published container ports.
-func RenderBlock(chain, inChain, dev string, rules []Rule, dockerUser bool) (string, error) {
+// DockerUser says what the block does with Docker's DOCKER-USER chain. After a
+// reboot dockerd puts its FORWARD jumps above ours, so only a jump in
+// DOCKER-USER keeps limited clients away from published container ports.
+type DockerUser int
+
+const (
+	DockerNone DockerUser = iota // no Docker: no jump
+	DockerJump                   // rules.v4 declares the chain: add the jump
+	DockerAdd                    // rules.v4 does not: declare it in the block too
+)
+
+// DockerUserFor picks the DockerUser for rulesV4; live is whether the running
+// firewall has the chain. A chain that the block declared before stays, so
+// that the jump survives while Docker is stopped.
+func DockerUserFor(rulesV4 []byte, live bool) DockerUser {
+	lines := strings.Split(string(rulesV4), "\n")
+	outside, ours := lines, false
+	if start, end, err := blockRange(lines); err == nil && start >= 0 {
+		outside = slices.Concat(lines[:start], lines[end+1:])
+		ours = slices.ContainsFunc(lines[start:end], func(l string) bool {
+			return strings.HasPrefix(strings.TrimSpace(l), ":DOCKER-USER ")
+		})
+	}
+	switch {
+	case HasDockerUser([]byte(strings.Join(outside, "\n"))):
+		return DockerJump
+	case live || ours:
+		return DockerAdd
+	}
+	return DockerNone
+}
+
+// RenderBlock renders the marked rules.v4 block (iptables-save syntax).
+// docker comes from DockerUserFor.
+func RenderBlock(chain, inChain, dev string, rules []Rule, docker DockerUser) (string, error) {
 	if err := checkChains(chain, inChain); err != nil {
 		return "", err
 	}
@@ -89,8 +118,11 @@ func RenderBlock(chain, inChain, dev string, rules []Rule, dockerUser bool) (str
 	var b strings.Builder
 	b.WriteString(beginMarker + "\n")
 	fmt.Fprintf(&b, ":%s - [0:0]\n:%s - [0:0]\n", chain, inChain)
+	if docker == DockerAdd { // dockerd keeps an existing chain and its rules
+		b.WriteString(":DOCKER-USER - [0:0]\n")
+	}
 	fmt.Fprintf(&b, "-I FORWARD 1 -i %s -j %s\n", dev, chain)
-	if dockerUser {
+	if docker != DockerNone {
 		fmt.Fprintf(&b, "-I DOCKER-USER 1 -i %s -j %s\n", dev, chain)
 	}
 	fmt.Fprintf(&b, "-I INPUT 1 -i %s -j %s\n", dev, inChain)
@@ -387,7 +419,9 @@ func CheckOutsideBlock(rulesV4 []byte, chain, inChain string) error {
 }
 
 // ReplaceBlock replaces the existing block or inserts block before the
-// COMMIT that ends the *filter table. Everything else is left untouched.
+// COMMIT that ends the *filter table. A file without that table, such as the
+// one a fresh PiVPN saves (*nat only), gets one at the end. Everything else is
+// left untouched.
 func ReplaceBlock(rulesV4 []byte, block string) ([]byte, error) {
 	if !strings.HasSuffix(block, "\n") {
 		block += "\n"
@@ -425,7 +459,27 @@ func ReplaceBlock(rulesV4 []byte, block string) ([]byte, error) {
 			return buf.Bytes(), nil
 		}
 	}
-	return nil, errors.New("rules.v4 has no *filter table with COMMIT")
+	if hasFilterTable(rulesV4) {
+		return nil, errors.New("rules.v4 has a *filter table without COMMIT, or one that is not written as usual")
+	}
+	buf.Write(rulesV4)
+	if len(rulesV4) > 0 && !bytes.HasSuffix(rulesV4, []byte("\n")) {
+		buf.WriteByte('\n')
+	}
+	// no ":INPUT ACCEPT" and so on: the policies are not ours to set
+	buf.WriteString("*filter\n" + block + "COMMIT\n")
+	return buf.Bytes(), nil
+}
+
+// hasFilterTable also finds a *filter line that is indented or followed by
+// something: a second *filter table would wipe the first one at boot.
+func hasFilterTable(rulesV4 []byte) bool {
+	for _, l := range strings.Split(string(rulesV4), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "*filter") {
+			return true
+		}
+	}
+	return false
 }
 
 // tableAt returns the "*table" line in effect at line i ("" before any).

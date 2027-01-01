@@ -10,8 +10,9 @@ type Paths struct {
 type Backend interface {
 	Name() string
 	Paths() Paths
-	// AddCommand returns the argv that creates a profile (used in plans).
-	AddCommand(name string, days int) []string
+	// AddCommand returns the argv that creates a profile (used in plans). With
+	// askPassword the command asks for the profile's password twice on stdin.
+	AddCommand(name string, days int, askPassword bool) []string
 	// RevokeCommand returns the argv that revokes a profile.
 	RevokeCommand(name string) []string
 	// OvpnPath is where the client's .ovpn file lives.

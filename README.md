@@ -226,6 +226,8 @@ The Server, Profiles and Connected panels are on the left. The details of the se
 
 Inside forms: `tab`/`shift+tab` move between fields, `enter` goes to the review (nothing is applied until you confirm there), `ctrl+d` deletes a target row, `esc` cancels.
 
+**Password.** Both add forms have an optional password. The device then asks for it when it connects, so a copied `.ovpn` is not enough. Type it twice; it is not shown. Nobody can look it up or reset it later: if it is lost, revoke the profile and add a new one under another name.
+
 ---
 
 ### Disconnecting one device
@@ -307,7 +309,8 @@ lazypivpn is built so it cannot quietly break the firewall you already have.
 - **Never run `netfilter-persistent save` while lazypivpn's chains are live.** It writes the chains into `rules.v4` without the block markers. lazypivpn detects its rules outside the block and refuses every firewall change ("rules.v4 contains lazypivpn rules outside its block") until you fix the file by hand: restore the newest backup from the backup directory, or delete the saved `LAZYPIVPN`/`LAZYPIVPN-IN` lines outside the block.
 - **Stale-plan guards.** A plan is checked against the current state at apply time; if something changed since the preview, it is refused and you start over.
 - **Change log.** Every applied change is appended to the change log with an RFC3339 timestamp, the plan title and one line per change.
-- **Certificates.** Profiles are created and revoked only through `pivpn add -n <name> nopass -d <days>` and `pivpn revoke -y <name>`. `pivpn add -o -n <name>` only makes the `.ovpn` of an existing certificate again; lazypivpn then puts the client's ccd file back, because that command changes its VPN IP.
+- **Certificates.** Profiles are created and revoked only through `pivpn add -n <name> nopass -d <days>` (without `nopass` for a profile with a password) and `pivpn revoke -y <name>`. `pivpn add -o -n <name>` only makes the `.ovpn` of an existing certificate again; lazypivpn then puts the client's ccd file back, because that command changes its VPN IP.
+- **Profile passwords.** lazypivpn types the password into `pivpn`'s own prompt. It is never in the preview, the change log, an error message or a command that lazypivpn runs. PiVPN itself does pass it on to easy-rsa and OpenSSL as a command argument, so while the key is being made, other users and services on the server can see it in the process list.
 - **CRL permissions.** PiVPN's revoke copies the new certificate revocation list with root-only permissions, after which OpenVPN refuses *every* client. lazypivpn restores readable permissions right after each revoke, and warns (with an `F` repair) when the CRL is unreadable.
 - **A revoke is verified.** `pivpn revoke` can report success when easy-rsa failed. lazypivpn checks the easy-rsa index and OpenVPN's CRL first, and keeps the client's limits when the certificate is not really revoked.
 - **Limits apply to open connections too.** When you limit a client or remove a target, connections it already had to other hosts stop working.

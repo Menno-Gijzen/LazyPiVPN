@@ -112,7 +112,7 @@ func (s *Service) checkLimits(st *state, addrsKnown bool) []string {
 	if err != nil {
 		return warns
 	}
-	want, err := access.RenderBlock(s.cfg.Chain, s.inChain(), st.dev, rules, access.HasDockerUser(st.rulesV4))
+	want, err := access.RenderBlock(s.cfg.Chain, s.inChain(), st.dev, rules, access.DockerUserFor(st.rulesV4, st.hooks.DockerUserExists))
 	if err != nil {
 		return warns
 	}

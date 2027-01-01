@@ -19,8 +19,8 @@ import (
 
 // planner is what the UI needs from core.Service (a fake in tests).
 type planner interface {
-	PlanAdd(name string, days int) (model.Plan, error)
-	PlanAddLimited(name string, days int, ip netip.Addr, targets []model.Target) (model.Plan, error)
+	PlanAdd(name string, days int, password string) (model.Plan, error)
+	PlanAddLimited(name string, days int, password string, ip netip.Addr, targets []model.Target) (model.Plan, error)
 	PlanEditAccess(name string, a model.Access) (model.Plan, error)
 	PlanRevoke(name string) (model.Plan, error)
 	PlanRemoveOvpn(name string) (model.Plan, error)
@@ -489,6 +489,9 @@ func changeLines(p model.Plan) []string {
 		switch {
 		case c.Kind == "command":
 			l = append(l, changeIndent+styDim.Render("$ "+strings.Join(c.Args, " ")))
+			if c.Password != "" {
+				l = append(l, changeIndent+styDim.Render("the password goes to pivpn's own prompt and is not shown"))
+			}
 			if c.Content != "" && slices.Contains(c.Args, "--test") {
 				// dry run of the complete file: a summary, the block diff is at the write step
 				msg := fmt.Sprintf("validates the complete new %s (%d lines)", rulesV4, len(strings.Split(strings.TrimRight(c.Content, "\n"), "\n")))

@@ -40,9 +40,11 @@ func (f *fakePlanner) rec(name string, args ...any) (model.Plan, error) {
 	f.lastArgs = args
 	return f.plan, f.planErr
 }
-func (f *fakePlanner) PlanAdd(n string, d int) (model.Plan, error) { return f.rec("add", n, d) }
-func (f *fakePlanner) PlanAddLimited(n string, d int, ip netip.Addr, ts []model.Target) (model.Plan, error) {
-	return f.rec("addLimited", n, d, ip, ts)
+func (f *fakePlanner) PlanAdd(n string, d int, pw string) (model.Plan, error) {
+	return f.rec("add", n, d, pw)
+}
+func (f *fakePlanner) PlanAddLimited(n string, d int, pw string, ip netip.Addr, ts []model.Target) (model.Plan, error) {
+	return f.rec("addLimited", n, d, ip, ts, pw)
 }
 func (f *fakePlanner) PlanEditAccess(n string, a model.Access) (model.Plan, error) {
 	return f.rec("edit", n, a)

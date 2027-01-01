@@ -250,7 +250,7 @@ func TestChainNames_RejectForeign(t *testing.T) {
 		if _, err := HookState(context.Background(), &sys.FakeRunner{}, c[0], c[1], "tun0"); err == nil {
 			t.Errorf("HookState %v", c)
 		}
-		if _, err := RenderBlock(c[0], c[1], "tun0", nil, false); err == nil {
+		if _, err := RenderBlock(c[0], c[1], "tun0", nil, DockerNone); err == nil {
 			t.Errorf("RenderBlock %v", c)
 		}
 	}
@@ -260,8 +260,8 @@ func TestPersistPlan_EnforcesDockerUserJump(t *testing.T) {
 	fsys := sys.FS{Root: t.TempDir()}
 	withDocker := "*filter\n:INPUT DROP [0:0]\n:DOCKER-USER - [0:0]\nCOMMIT\n"
 	fsys.WriteFile("/etc/iptables/rules.v4", []byte(withDocker), 0o640)
-	no, _ := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, false)
-	yes, _ := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, true)
+	no, _ := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, DockerNone)
+	yes, _ := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, DockerJump)
 	if _, err := PersistPlan(fsys, "/etc/iptables/rules.v4", no, "/b", time.Now()); err == nil {
 		t.Error("block without DOCKER-USER jump accepted")
 	}
@@ -299,7 +299,7 @@ func TestPersistPlan_BackupFirst(t *testing.T) {
 	if err := fsys.WriteFile("/etc/iptables/rules.v4", []byte(oldRules), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	block, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, false)
+	block, err := RenderBlock("LAZYPIVPN", "LAZYPIVPN-IN", "tun0", nil, DockerNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,8 +340,22 @@ func TestPersistPlan_Errors(t *testing.T) {
 	if _, err := PersistPlan(fsys, "/etc/iptables/rules.v4", "x\n", "/b", time.Now()); err == nil {
 		t.Error("missing rules.v4 accepted")
 	}
-	fsys.WriteFile("/etc/iptables/rules.v4", []byte("*nat\nCOMMIT\n"), 0o640)
+	fsys.WriteFile("/etc/iptables/rules.v4", []byte("*filter\n"), 0o640)
 	if _, err := PersistPlan(fsys, "/etc/iptables/rules.v4", "x\n", "/b", time.Now()); err == nil {
-		t.Error("rules.v4 without *filter accepted")
+		t.Error("rules.v4 with an unfinished *filter accepted")
+	}
+}
+
+func TestPersistPlan_SaysWhenItAddsTheFilterTable(t *testing.T) {
+	fsys := sys.FS{Root: t.TempDir()}
+	for old, want := range map[string]bool{"*nat\nCOMMIT\n": true, oldRules: false} {
+		fsys.WriteFile("/etc/iptables/rules.v4", []byte(old), 0o640)
+		p, err := PersistPlan(fsys, "/etc/iptables/rules.v4", "x\n", "/b", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(p.Write.Summary, "new *filter table"); got != want || p.Backup.Content != old {
+			t.Errorf("%q: %q", old, p.Write.Summary)
+		}
 	}
 }

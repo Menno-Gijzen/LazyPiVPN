@@ -96,6 +96,13 @@ func TestFixtureRunner_AddShowsUpInIndex(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "home/pi/ovpns/tv.ovpn")); err != nil {
 		t.Fatal(err)
 	}
+	// with a password: no "nopass"
+	if _, err := f.RunStdin(context.Background(), "pw\npw\n", "pivpn", "add", "-n", "tv2", "-d", "10"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); !strings.Contains(string(b), "V\t270111000000Z\t\t0B0002\tunknown\t/CN=tv2\n") {
+		t.Fatalf("index:\n%q", b)
+	}
 }
 
 func TestFixtureRunner_RestoreOvpn(t *testing.T) {

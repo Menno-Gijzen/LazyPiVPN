@@ -59,8 +59,8 @@ func (f *FixtureRunner) RunStdin(_ context.Context, stdin string, name string, a
 			if err := f.revoke(args[2]); err != nil {
 				return nil, err
 			}
-		case len(args) == 6 && args[0] == "add": // add -n <name> nopass -d <days>
-			if err := f.add(args[2], args[5]); err != nil {
+		case (len(args) == 6 || len(args) == 5) && args[0] == "add": // add -n <name> [nopass] -d <days>
+			if err := f.add(args[2], args[len(args)-1]); err != nil {
 				return nil, err
 			}
 		case len(args) == 4 && args[0] == "add": // add -o -n <name>

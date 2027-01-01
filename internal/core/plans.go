@@ -151,7 +151,7 @@ func (s *Service) firewallPlan(st *state, entries map[string]entry, withHooks bo
 	if !bytes.Equal(old, st.rulesV4) {
 		return fw, fmt.Errorf("%s changed since the last refresh; refresh and retry", rulesV4Path)
 	}
-	block, err := access.RenderBlock(s.cfg.Chain, s.inChain(), st.dev, rules, access.HasDockerUser(st.rulesV4))
+	block, err := access.RenderBlock(s.cfg.Chain, s.inChain(), st.dev, rules, access.DockerUserFor(st.rulesV4, st.hooks.DockerUserExists))
 	if err != nil {
 		return fw, err
 	}
@@ -238,12 +238,17 @@ func checkDays(days int) error {
 	return nil
 }
 
-func (s *Service) addChange(name string, days int) model.Change {
-	return model.Change{Kind: "command", Args: s.b.AddCommand(name, days),
-		Summary: fmt.Sprintf("Create profile %s (valid %d days) with pivpn", name, days)}
+func (s *Service) addChange(name string, days int, password string) model.Change {
+	with := ""
+	if password != "" {
+		with = ", with a password"
+	}
+	return model.Change{Kind: "command", Args: s.b.AddCommand(name, days, password != ""), Password: model.Secret(password),
+		Summary: fmt.Sprintf("Create profile %s (valid %d days%s) with pivpn", name, days, with)}
 }
 
-func (s *Service) PlanAdd(name string, days int) (model.Plan, error) {
+// PlanAdd adds a full-access profile; an empty password means none.
+func (s *Service) PlanAdd(name string, days int, password string) (model.Plan, error) {
 	st, err := s.snapshotState()
 	if err != nil {
 		return model.Plan{}, err
@@ -254,10 +259,13 @@ func (s *Service) PlanAdd(name string, days int) (model.Plan, error) {
 	if err := checkDays(days); err != nil {
 		return model.Plan{}, err
 	}
-	return model.Plan{Title: "Add profile " + name, Changes: []model.Change{s.addChange(name, days)}}, nil // nothing to guard
+	if err := ValidatePassword(password); err != nil {
+		return model.Plan{}, err
+	}
+	return model.Plan{Title: "Add profile " + name, Changes: []model.Change{s.addChange(name, days, password)}}, nil // nothing to guard
 }
 
-func (s *Service) PlanAddLimited(name string, days int, ip netip.Addr, targets []model.Target) (model.Plan, error) {
+func (s *Service) PlanAddLimited(name string, days int, password string, ip netip.Addr, targets []model.Target) (model.Plan, error) {
 	st, err := s.snapshotState()
 	if err != nil {
 		return model.Plan{}, err
@@ -266,6 +274,9 @@ func (s *Service) PlanAddLimited(name string, days int, ip netip.Addr, targets [
 		return model.Plan{}, err
 	}
 	if err := checkDays(days); err != nil {
+		return model.Plan{}, err
+	}
+	if err := ValidatePassword(password); err != nil {
 		return model.Plan{}, err
 	}
 	if len(targets) == 0 {
@@ -293,7 +304,7 @@ func (s *Service) PlanAddLimited(name string, days int, ip netip.Addr, targets [
 	// the limits do not cover until the ccd write: if the plan stops in between,
 	// the profile has full access. Apply's error says so (AddsLimited).
 	changes := fw.around(
-		s.addChange(name, days),
+		s.addChange(name, days, password),
 		model.Change{Kind: "write", Path: s.ccdPath(name), Content: string(ccd.Render()), Perm: 0o644,
 			Summary: fmt.Sprintf("Set VPN IP %s and split tunnel to the allowed targets in %s", vip, s.ccdPath(name))},
 	)

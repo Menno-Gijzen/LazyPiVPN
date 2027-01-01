@@ -33,7 +33,7 @@ func kinds(p model.Plan) []string {
 func TestPlanAddLimited_Order(t *testing.T) {
 	e := newEnv(t, nil)
 	e.snapshot(t)
-	p, err := e.svc.PlanAddLimited("guest-2", 1080, netip.Addr{}, []model.Target{
+	p, err := e.svc.PlanAddLimited("guest-2", 1080, "", netip.Addr{}, []model.Target{
 		tgt("192.0.2.30", "tcp", 80), tgt("192.0.2.30", "tcp", 443), tgt("192.0.2.31", ""),
 	})
 	if err != nil {
@@ -83,7 +83,7 @@ func TestPlanAddLimited_IncludesMissingHooks(t *testing.T) {
 	e := newEnv(t, nil)
 	e.snapshot(t)
 	e.svc.last.hooks.Forward = false
-	p, err := e.svc.PlanAddLimited("guest-2", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")})
+	p, err := e.svc.PlanAddLimited("guest-2", 30, "", netip.Addr{}, []model.Target{tgt("192.0.2.30", "")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,30 +96,30 @@ func TestPlanAdd_Validation(t *testing.T) {
 	e := newEnv(t, nil)
 	e.snapshot(t)
 	for _, name := range []string{"bob-laptop", "../x", "-x", ""} {
-		if _, err := e.svc.PlanAdd(name, 30); err == nil {
+		if _, err := e.svc.PlanAdd(name, 30, ""); err == nil {
 			t.Errorf("PlanAdd(%q) accepted", name)
 		}
 	}
 	for _, d := range []int{0, -1, 100000} {
-		if _, err := e.svc.PlanAdd("new-one", d); err == nil {
+		if _, err := e.svc.PlanAdd("new-one", d, ""); err == nil {
 			t.Errorf("days %d accepted", d)
 		}
 	}
-	p, err := e.svc.PlanAdd("new-one", 1080)
+	p, err := e.svc.PlanAdd("new-one", 1080, "")
 	if err != nil || len(p.Changes) != 1 || strings.Join(p.Changes[0].Args, " ") != "pivpn add -n new-one nopass -d 1080" {
 		t.Fatalf("%v %+v", err, p)
 	}
 	// bad targets / IPs
-	if _, err := e.svc.PlanAddLimited("n1", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "tcp", 0)}); err == nil {
+	if _, err := e.svc.PlanAddLimited("n1", 30, "", netip.Addr{}, []model.Target{tgt("192.0.2.30", "tcp", 0)}); err == nil {
 		t.Error("port 0 accepted")
 	}
-	if _, err := e.svc.PlanAddLimited("n1", 30, netip.MustParseAddr("10.8.0.1"), []model.Target{tgt("192.0.2.30", "")}); err == nil {
+	if _, err := e.svc.PlanAddLimited("n1", 30, "", netip.MustParseAddr("10.8.0.1"), []model.Target{tgt("192.0.2.30", "")}); err == nil {
 		t.Error("server IP accepted")
 	}
-	if _, err := e.svc.PlanAddLimited("n1", 30, netip.MustParseAddr("10.8.0.6"), []model.Target{tgt("192.0.2.30", "")}); err == nil {
+	if _, err := e.svc.PlanAddLimited("n1", 30, "", netip.MustParseAddr("10.8.0.6"), []model.Target{tgt("192.0.2.30", "")}); err == nil {
 		t.Error("used IP accepted")
 	}
-	if _, err := e.svc.PlanAddLimited("n1", 30, netip.Addr{}, nil); err == nil {
+	if _, err := e.svc.PlanAddLimited("n1", 30, "", netip.Addr{}, nil); err == nil {
 		t.Error("no targets accepted")
 	}
 }
@@ -308,7 +308,7 @@ func TestPlanRepairHooks_NothingMissing(t *testing.T) {
 
 func TestPlans_NeedSnapshot(t *testing.T) {
 	e := newEnv(t, nil)
-	if _, err := e.svc.PlanAdd("x", 30); err == nil {
+	if _, err := e.svc.PlanAdd("x", 30, ""); err == nil {
 		t.Fatal("plan without snapshot")
 	}
 }
@@ -380,7 +380,7 @@ func TestPlans_RefuseWhenBlockUnreadable(t *testing.T) {
 	if len(s.Warnings) == 0 {
 		t.Fatal("no warning")
 	}
-	if _, err := e.svc.PlanAddLimited("g2", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil || !strings.Contains(err.Error(), "unreadable") {
+	if _, err := e.svc.PlanAddLimited("g2", 30, "", netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil || !strings.Contains(err.Error(), "unreadable") {
 		t.Errorf("AddLimited: %v", err)
 	}
 	if _, err := e.svc.PlanEditAccess("alice-phone", model.Access{Limited: true, Targets: []model.Target{tgt("192.0.2.30", "")}}); err == nil {
@@ -390,7 +390,7 @@ func TestPlans_RefuseWhenBlockUnreadable(t *testing.T) {
 		t.Error("RepairHooks accepted")
 	}
 	// a plan that never touches the firewall still works
-	if _, err := e.svc.PlanAdd("plain", 30); err != nil {
+	if _, err := e.svc.PlanAdd("plain", 30, ""); err != nil {
 		t.Error(err)
 	}
 }
@@ -400,7 +400,7 @@ func TestPlans_RefuseWhenHookStateUnknown(t *testing.T) {
 		r["iptables -w -S LAZYPIVPN"] = sys.FakeResp{Err: &sys.ExitError{Code: 4}}
 	})
 	e.snapshot(t)
-	if _, err := e.svc.PlanAddLimited("g2", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil {
+	if _, err := e.svc.PlanAddLimited("g2", 30, "", netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil {
 		t.Error("accepted with unknown hook state")
 	}
 }
@@ -408,7 +408,7 @@ func TestPlans_RefuseWhenHookStateUnknown(t *testing.T) {
 func TestPlans_CarryGuards(t *testing.T) {
 	e := newEnv(t, nil)
 	e.snapshot(t)
-	p, err := e.svc.PlanAddLimited("guest-2", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")})
+	p, err := e.svc.PlanAddLimited("guest-2", 30, "", netip.Addr{}, []model.Target{tgt("192.0.2.30", "")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +422,7 @@ func TestPlans_CarryGuards(t *testing.T) {
 	}
 	// rules.v4 changed between snapshot and plan: refuse
 	e.fsys.WriteFile("/etc/iptables/rules.v4", []byte(e.read(t, "/etc/iptables/rules.v4")+"# x\n"), 0o640)
-	if _, err := e.svc.PlanAddLimited("guest-3", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil {
+	if _, err := e.svc.PlanAddLimited("guest-3", 30, "", netip.Addr{}, []model.Target{tgt("192.0.2.30", "")}); err == nil {
 		t.Error("plan built from stale snapshot")
 	}
 }
@@ -447,7 +447,7 @@ func TestPlans_RefuseWhenOwnRulesOutsideBlock(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
-	_, err := e.svc.PlanAddLimited("g2", 30, netip.Addr{}, []model.Target{tgt("192.0.2.30", "")})
+	_, err := e.svc.PlanAddLimited("g2", 30, "", netip.Addr{}, []model.Target{tgt("192.0.2.30", "")})
 	check("AddLimited", err)
 	_, err = e.svc.PlanEditAccess("guest-tablet", model.Access{})
 	check("EditAccess", err)
@@ -457,7 +457,7 @@ func TestPlans_RefuseWhenOwnRulesOutsideBlock(t *testing.T) {
 	_, err = e.svc.PlanRepairHooks()
 	check("RepairHooks", err)
 	// plans that never touch the firewall still work
-	if _, err := e.svc.PlanAdd("plain", 30); err != nil {
+	if _, err := e.svc.PlanAdd("plain", 30, ""); err != nil {
 		t.Error(err)
 	}
 }
@@ -521,7 +521,7 @@ func TestUsedIPs_IncludeSessionsAndServer(t *testing.T) {
 			t.Errorf("%s missing from %v", w, s.UsedIPs)
 		}
 	}
-	if _, err := e.svc.PlanAddLimited("n1", 30, netip.MustParseAddr("10.8.0.3"), []model.Target{tgt("192.0.2.30", "")}); err == nil {
+	if _, err := e.svc.PlanAddLimited("n1", 30, "", netip.MustParseAddr("10.8.0.3"), []model.Target{tgt("192.0.2.30", "")}); err == nil {
 		t.Error("IP of a live session accepted")
 	}
 }
