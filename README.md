@@ -3,14 +3,17 @@
 # lazypivpn
 
 **A lazygit-style terminal UI for your PiVPN (OpenVPN) server.**
-See who is connected, add or revoke VPN profiles, and lock a profile down to just the machines it needs — without remembering a single command.
+Give dad's TV access to Jellyfin and nothing else. See who is connected, add or revoke VPN profiles, all without remembering a single command.
 
 ![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20Raspberry%20Pi-C51A4A?logo=raspberrypi&logoColor=white)
 ![VPN](https://img.shields.io/badge/PiVPN-OpenVPN-EA7E20?logo=openvpn&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-green)
+[![CI](https://github.com/Menno-Gijzen/LazyPiVPN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Menno-Gijzen/LazyPiVPN/actions/workflows/ci.yml)
 
-<img src="docs/img/overview.png" alt="lazypivpn main screen: server status, profiles, connected clients, details of the selected profile and the connection log" width="900">
+<img src="docs/img/demo.gif" alt="Adding a VPN profile that can only reach Jellyfin: fill in the target, check the preview of every step, apply" width="900">
+
+[Try the demo](#try-it-without-a-server) · [Install](#install) · [Keys](#keys) · [Safety](#safety)
 
 </div>
 
@@ -40,6 +43,10 @@ See who is connected, add or revoke VPN profiles, and lock a profile down to jus
 ---
 
 ## A quick tour
+
+### Everything on one screen
+
+<img src="docs/img/overview.png" alt="lazypivpn main screen: server status, profiles, connected clients, details of the selected profile and the connection log" width="800">
 
 ### Limited profiles: access to just what's needed
 
@@ -93,13 +100,13 @@ A **limited profile** is a split tunnel. The device keeps its own internet and D
 
 ## Try it without a server
 
-Demo mode runs against a throw-away copy of a fake server. It needs no root and changes nothing real:
+The demo runs on a made-up server inside a throw-away folder. It needs no root, no PiVPN, and changes nothing real. With Go installed, on Linux or macOS:
 
 ```sh
-git clone https://github.com/Menno-Gijzen/LazyPiVPN.git
-cd LazyPiVPN
-go run ./cmd/lazypivpn --fixture testdata/demo
+go run github.com/Menno-Gijzen/LazyPiVPN/cmd/lazypivpn@latest --demo
 ```
+
+Or [download the binary](#download-a-binary-no-go-needed) and run `lazypivpn --demo` without `sudo`. Needs a release newer than v0.2.0.
 
 ---
 
@@ -168,13 +175,16 @@ sudo lazypivpn
 ## Usage
 
 ```
-sudo lazypivpn [--env <file>] [--fixture <dir>]
+sudo lazypivpn [--env <file>]
+lazypivpn --demo             # made-up server, no root needed
+lazypivpn --fixture <dir>    # like --demo, on a copy of your own directory tree
+lazypivpn --version
 ```
 
 > [!IMPORTANT]
 > **Run it inside `tmux` or `screen`, from your LAN, not over the VPN it manages.** Revoking a client restarts OpenVPN, which drops every VPN session, yours included.
 
-Without root it prints `lazypivpn needs root: run "sudo lazypivpn"` and exits (except in `--fixture` mode). While a change is being applied, `ctrl+c`, `Q` and SIGINT/SIGTERM/SIGHUP do not interrupt it. The keys show "applying — please wait", and a signal quits only after the apply has finished. Commands such as `pivpn add` have no timeout; if one hangs, kill it from another shell.
+Without root it says so and exits, except with `--demo` or `--fixture`. While a change is being applied, `ctrl+c`, `Q` and SIGINT/SIGTERM/SIGHUP do not interrupt it. The keys show "applying — please wait", and a signal quits only after the apply has finished. Commands such as `pivpn add` have no timeout; if one hangs, kill it from another shell.
 
 ### Keys
 

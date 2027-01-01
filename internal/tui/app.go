@@ -87,6 +87,9 @@ func New(s *core.Service, opts ...Option) tea.Model {
 	return a
 }
 
+// WithClock replaces time.Now; the demo shows a fixed moment.
+func WithClock(now func() time.Time) Option { return func(a *app) { a.now = now } }
+
 func newApp(fetch func(context.Context) (core.Snapshot, error)) *app {
 	return &app{fetch: fetch, force: fetch, focus: 2, now: time.Now, applyWG: &sync.WaitGroup{}}
 }

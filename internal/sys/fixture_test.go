@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFixtureRunner(t *testing.T) {
@@ -71,5 +72,28 @@ func TestFixtureRunner_RevokeMarksIndex(t *testing.T) {
 	b, _ := os.ReadFile(p)
 	if !strings.HasPrefix(string(b), "R\t280302120000Z\t") || !strings.HasSuffix(string(b), other) {
 		t.Fatalf("index:\n%s", b)
+	}
+}
+
+func TestFixtureRunner_AddShowsUpInIndex(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "etc/openvpn/easy-rsa/pki/index.txt")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := "V\t280302120000Z\t\t0A\tunknown\t/CN=alice\n"
+	if err := os.WriteFile(p, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &FixtureRunner{Dir: dir, Now: func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }}
+	if _, err := f.Run(context.Background(), "pivpn", "add", "-n", "tv", "nopass", "-d", "10"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if want := old + "V\t270111000000Z\t\t0B0001\tunknown\t/CN=tv\n"; string(b) != want {
+		t.Fatalf("index:\n%q\nwant:\n%q", b, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "home/pi/ovpns/tv.ovpn")); err != nil {
+		t.Fatal(err)
 	}
 }
