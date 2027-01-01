@@ -4,6 +4,7 @@
 #   test/e2e/run.sh              # test this checkout
 #   SRC=../other test/e2e/run.sh # test another checkout
 #   KEEP=1 test/e2e/run.sh       # leave the containers running afterwards
+#   RUN=1 test/e2e/run.sh        # 0 to 3: runs with another number can go side by side
 #
 # Needs Docker 29 or newer and Go. Nothing on this machine is changed: every
 # container has its own network, and none of them runs in privileged mode.
@@ -11,13 +12,18 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "${SRC:-$here/../..}" && pwd)
-P=lazypivpn-e2e
-IMAGE=$P
+RUN=${RUN:-0}
+[[ $RUN == [0-3] ]] || { echo "RUN must be 0 to 3" >&2; exit 1; }
+IMAGE=lazypivpn-e2e
+P=$IMAGE-$RUN
 SRV=$P-server
 # documentation addresses: "lan" is the home network behind the server, "wan"
 # is the internet between the server and the devices
+# (a quarter of each range per RUN)
 LAN=192.0.2 WAN=198.51.100
-NAS=$LAN.20 OTHER=$LAN.21
+first=$((RUN * 64))
+PI=$LAN.$((first + 10)) NAS=$LAN.$((first + 20)) OTHER=$LAN.$((first + 21)) PUBLIC=$WAN.$((first + 10))
+IFNAME=com.docker.network.endpoint.ifname
 tmp=$(mktemp -d)
 failed=0 passed=0
 
@@ -110,13 +116,14 @@ add_full() { # name [password]
   if [[ -n ${2:-} ]] && shows "$2"; then bad "the preview shows the password"; fi
   apply
 }
-add_limited() { # name ip proto ports
+fill_limited() { # name ip proto ports
   keys 2 l; see "Add limited profile"; typ "$1"
   # Shift+Tab from the first field wraps to "+ add target"; the target's four
   # fields are right above it, whatever fields come before them
   keys BTab BTab; keys BTab; typ "$4"; keys BTab; typ "$3"; keys BTab; typ "$2"
-  keys Enter; apply
+  keys Enter
 }
+previewed_or_refused() { shows "enter apply" || shows "no *filter table"; }
 
 # ---------- devices ----------
 
@@ -160,9 +167,11 @@ setup() {
   docker build -q -t "$IMAGE" "$here" >/dev/null
 
   say "Start the home network, the server and the devices"
-  docker network create --subnet $LAN.0/24 $P-lan >/dev/null
-  docker network create --subnet $WAN.0/24 $P-wan >/dev/null
-  docker run -d --name "$SRV" --hostname pivpn --label $P --network $P-lan --ip $LAN.10 \
+  docker network create --subnet $LAN.$first/26 $P-lan >/dev/null
+  docker network create --subnet $WAN.$first/26 $P-wan >/dev/null
+  # fixed interface names: Docker can swap them at a restart, and PiVPN's NAT
+  # rule is for eth0
+  docker run -d --name "$SRV" --hostname pivpn --label $P --network "name=$P-lan,ip=$PI,driver-opt=$IFNAME=eth0" \
     --cgroupns=private --security-opt writable-cgroups=true \
     --cap-add NET_ADMIN --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 \
     --tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$IMAGE" >/dev/null
@@ -173,12 +182,13 @@ setup() {
 
   say "Install PiVPN"
   wait_for 20 srv systemctl is-active multi-user.target || die "systemd did not start"
-  docker cp -q "$here/pivpn.conf" "$SRV:/root/pivpn.conf"
+  sed "s/@PI@/$PI/; s/@GATEWAY@/$LAN.$((first + 1))/; s/@PUBLIC@/$PUBLIC/" "$here/pivpn.conf" > "$tmp/pivpn.conf"
+  docker cp -q "$tmp/pivpn.conf" "$SRV:/root/pivpn.conf"
   # -t: without a terminal the installer does not wait for its own downloads
   docker exec -t -e DEBIAN_FRONTEND=noninteractive "$SRV" bash /usr/local/share/pivpn/auto_install/install.sh \
     --unattended /root/pivpn.conf --giturl /usr/local/share/pivpn --gitbranch pinned --noipv6 > "$tmp/install.log" 2>&1 \
     || { tail -40 "$tmp/install.log"; die "PiVPN's installer failed"; }
-  docker network connect --ip $WAN.10 $P-wan "$SRV"
+  docker network connect --ip $PUBLIC --driver-opt $IFNAME=eth1 $P-wan "$SRV"
   docker cp -q "$tmp/lazypivpn" "$SRV:/usr/local/bin/lazypivpn"
   srv mkdir -p /var/empty
   srv systemd-run -q --unit=pi-web python3 -m http.server 8000 -d /var/empty
@@ -198,17 +208,20 @@ t_full() {
 
 t_limited() {
   say "Limited profile"
-  if ! srv grep -q '^\*filter' /etc/iptables/rules.v4; then
-    # a fresh PiVPN has only a *nat table there, which lazypivpn refuses. Drop
-    # this block once it is fixed: the test then covers that case by itself.
-    known "a fresh PiVPN has no *filter table in rules.v4, so no limited profile can be added; adding an empty one"
+  fill_limited tv $NAS tcp 80
+  wait_for 15 previewed_or_refused || die "no preview"
+  if shows "no *filter table"; then
+    # up to v0.3.0: a fresh PiVPN has only a *nat table in rules.v4
+    known "this version cannot add a limited profile on a fresh PiVPN (no *filter table); adding an empty one"
+    keys Escape
     srv sh -c 'printf "*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n" >> /etc/iptables/rules.v4'
     refresh
+    fill_limited tv $NAS tcp 80
   fi
-  add_limited tv $NAS tcp 80
+  apply
   must_connect tv tv
   reaches tv $NAS:80
-  blocked tv $NAS:81; blocked tv $OTHER:80; blocked tv 10.8.0.1:8000; blocked tv $LAN.10:8000
+  blocked tv $NAS:81; blocked tv $OTHER:80; blocked tv 10.8.0.1:8000; blocked tv $PI:8000
   reaches laptop $NAS:81 # the limits are for the tv only
   refresh; pick tv; see "limited"
 }
