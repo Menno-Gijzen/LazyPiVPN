@@ -135,6 +135,15 @@ sudo install -m 0755 "$FILE" /usr/local/bin/lazypivpn
 sudo lazypivpn
 ```
 
+### Verify a download
+
+Releases after v0.2.0 are built on GitHub and signed. With the [GitHub CLI](https://cli.github.com) you can check that a binary was built by this repository's release workflow:
+
+```sh
+gh attestation verify lazypivpn-linux-arm64 --repo Menno-Gijzen/LazyPiVPN \
+  --signer-workflow Menno-Gijzen/LazyPiVPN/.github/workflows/release.yml
+```
+
 ### With `go install`, on the server itself
 
 Needs v0.1.1 or later, and the Go version from `go.mod`:
@@ -305,6 +314,10 @@ lazypivpn is built so it cannot quietly break the firewall you already have.
 </details>
 
 ---
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, see [SECURITY.md](SECURITY.md). Changes per release are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

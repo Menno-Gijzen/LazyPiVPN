@@ -1,0 +1,52 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security problem?** Do not report it here. Use [private reporting](https://github.com/Menno-Gijzen/LazyPiVPN/security/advisories/new).
+
+        Remove keys, `.ovpn` contents, public IP addresses and client names before you post.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: lazypivpn version
+      description: Output of `lazypivpn --version`, or the release you downloaded
+      placeholder: v0.2.0
+    validations:
+      required: true
+  - type: input
+    id: pivpn
+    attributes:
+      label: PiVPN and OpenVPN version
+      description: From `pivpn -v` and `openvpn --version`
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Server
+      description: Hardware and operating system
+      placeholder: Raspberry Pi 4, Raspberry Pi OS 12 (64-bit)
+    validations:
+      required: true
+  - type: checkboxes
+    id: demo
+    attributes:
+      label: Demo
+      options:
+        - label: It also happens with `lazypivpn --demo`
+  - type: textarea
+    id: log
+    attributes:
+      label: Error text or log
+      description: The message on screen, or the last lines of `/var/log/lazypivpn.log`
+      render: text

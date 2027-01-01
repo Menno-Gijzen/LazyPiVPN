@@ -1,0 +1,26 @@
+name: Idea
+description: Suggest something new or a change
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: Describe the situation, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: How could lazypivpn help?
+  - type: dropdown
+    id: vpn
+    attributes:
+      label: Which VPN do you use?
+      options:
+        - PiVPN with OpenVPN
+        - PiVPN with WireGuard
+        - OpenVPN without PiVPN
+        - Something else
+    validations:
+      required: true

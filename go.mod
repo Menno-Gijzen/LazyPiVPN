@@ -1,6 +1,6 @@
 module github.com/Menno-Gijzen/LazyPiVPN
 
-go 1.26.8
+go 1.26.12
 
 require (
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1
