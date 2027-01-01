@@ -183,6 +183,10 @@ func PersistPlan(fsys sys.FS, rulesV4Path, block, backupDir string, now time.Tim
 	if HasDockerUser(old) && !hasDockerUserJump(block) {
 		return Persist{}, errors.New("rules.v4 declares DOCKER-USER but the block has no DOCKER-USER jump: render it with dockerUser=true")
 	}
+	write := "Write lazypivpn block to " + rulesV4Path
+	if !hasFilterTable(old) {
+		write += ", in a new *filter table (it has none yet)"
+	}
 	backup := path.Join(backupDir, "rules.v4."+now.Format("20060102-150405"))
 	return Persist{
 		Backup: model.Change{Kind: "write", Path: backup, Content: string(old), Perm: fs.FileMode(0o600),
@@ -190,7 +194,7 @@ func PersistPlan(fsys sys.FS, rulesV4Path, block, backupDir string, now time.Tim
 		Test: model.Change{Kind: "command", Args: []string{"iptables-restore", "--test"}, Content: string(updated),
 			Summary: "Validate the new " + rulesV4Path + " (dry run, nothing loaded)"},
 		Write: model.Change{Kind: "write", Path: rulesV4Path, Content: string(updated), Perm: fs.FileMode(0o640),
-			Summary: "Write lazypivpn block to " + rulesV4Path},
+			Summary: write},
 	}, nil
 }
 
