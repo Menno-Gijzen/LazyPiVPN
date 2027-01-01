@@ -129,8 +129,8 @@ func TestBlock_RoundTrip(t *testing.T) {
 }
 
 func TestReplaceBlock_Errors(t *testing.T) {
-	if _, err := ReplaceBlock([]byte("*nat\nCOMMIT\n"), "# BEGIN lazypivpn\n# END lazypivpn\n"); err == nil {
-		t.Error("no *filter accepted")
+	if _, err := ReplaceBlock([]byte("*nat\nCOMMIT\n*filter \nCOMMIT\n"), "# BEGIN lazypivpn\n# END lazypivpn\n"); err == nil {
+		t.Error("odd *filter line accepted")
 	}
 	if _, err := ReplaceBlock([]byte("*filter\n:INPUT ACCEPT [0:0]\n"), "x\n"); err == nil {
 		t.Error("no COMMIT accepted")
@@ -367,5 +367,29 @@ func TestBlockSources(t *testing.T) {
 	}
 	if got, err := BlockSources([]byte("*filter\nCOMMIT\n"), "LAZYPIVPN", "LAZYPIVPN-IN"); err != nil || len(got) != 0 {
 		t.Fatalf("no block: %v %v", got, err)
+	}
+}
+
+// A fresh PiVPN saves only its *nat rule.
+func TestReplaceBlock_AddsMissingFilterTable(t *testing.T) {
+	const blk = "# BEGIN lazypivpn\n:C - [0:0]\n# END lazypivpn\n"
+	for _, old := range []string{"*nat\n-A POSTROUTING -j MASQUERADE\nCOMMIT\n", "*nat\n-A POSTROUTING -j MASQUERADE\nCOMMIT"} {
+		got, err := ReplaceBlock([]byte(old), blk)
+		want := "*nat\n-A POSTROUTING -j MASQUERADE\nCOMMIT\n*filter\n" + blk + "COMMIT\n"
+		if err != nil || string(got) != want {
+			t.Fatalf("%v\n%s", err, got)
+		}
+		// the next change finds the block there
+		again, err := ReplaceBlock(got, blk)
+		if err != nil || string(again) != want {
+			t.Errorf("second time: %v\n%s", err, again)
+		}
+	}
+	// A second *filter table would wipe the first one at boot, so anything that
+	// looks like one is refused.
+	for _, old := range []string{"*filter\n:INPUT DROP [0:0]\n", "*filter \n:INPUT DROP [0:0]\nCOMMIT\n", " *filter\nCOMMIT\n"} {
+		if got, err := ReplaceBlock([]byte(old), blk); err == nil {
+			t.Errorf("%q accepted:\n%s", old, got)
+		}
 	}
 }
