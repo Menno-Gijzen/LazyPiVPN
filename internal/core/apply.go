@@ -145,9 +145,9 @@ func (s *Service) applyOne(ctx context.Context, c model.Change) error {
 		if c.Password != "" {
 			pw := string(c.Password)
 			out, err = s.r.RunStdin(ctx, pw+"\n"+pw+"\n", c.Args[0], c.Args[1:]...)
-			if bytes.Contains(out, []byte(pw)) {
-				out = []byte("(output left out: it may contain the password)")
-			}
+			// never show it, not even filtered: a script can print the password
+			// escaped or cut in pieces
+			out = []byte("(the output is left out, because it may contain the password)")
 		} else if c.Content != "" {
 			out, err = s.r.RunStdin(ctx, c.Content, c.Args[0], c.Args[1:]...)
 		} else {

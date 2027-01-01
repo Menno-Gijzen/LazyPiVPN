@@ -72,9 +72,9 @@ func TestPassword_OnlyOnStdin(t *testing.T) {
 }
 
 func TestPassword_NotInErrors(t *testing.T) {
-	for out, want := range map[string]string{
-		"easyrsa --passout=pass:" + testPw + " failed": "output left out",
-		"This name is already in use":                  "This name is already in use",
+	for _, out := range []string{
+		"easyrsa --passout=pass:" + testPw + " failed",
+		`easyrsa --passout=pass:s3cret:\ \$wo\\rd failed`, // escaped by a shell
 	} {
 		e := newEnv(t, nil)
 		e.snapshot(t)
@@ -84,7 +84,7 @@ func TestPassword_NotInErrors(t *testing.T) {
 		}
 		e.fake.Responses["pivpn add -n guest-2 -d 30"] = sys.FakeResp{Out: []byte(out), Err: &sys.ExitError{Code: 1}}
 		_, err = e.svc.Apply(context.Background(), p)
-		if err == nil || strings.Contains(err.Error(), "s3cret") || !strings.Contains(err.Error(), want) {
+		if err == nil || strings.Contains(err.Error(), "s3cret") || !strings.Contains(err.Error(), "exit status 1: (the output is left out") {
 			t.Errorf("err = %v", err)
 		}
 	}
