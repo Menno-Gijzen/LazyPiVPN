@@ -1,4 +1,4 @@
-.PHONY: test build pi release gif deploy
+.PHONY: test e2e build pi release gif deploy
 
 BIN := dist/lazypivpn-linux-arm64
 # Shown by `lazypivpn --version`. The release workflow passes the tag.
@@ -8,6 +8,10 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 
 test:
 	go test ./... && go vet ./...
+
+# The real program on a real PiVPN in containers, about 2 minutes (needs Docker).
+e2e:
+	test/e2e/run.sh
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o dist/lazypivpn ./cmd/lazypivpn
