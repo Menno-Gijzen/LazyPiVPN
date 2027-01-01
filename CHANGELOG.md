@@ -4,6 +4,10 @@ Notable changes per release. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+### Added
+
+- Optional password when adding a profile, so a copied `.ovpn` file is not enough to connect.
+
 ### Fixed
 
 - Limited profiles work on a fresh PiVPN. Adding one was refused with "rules.v4 has no *filter table with COMMIT".

@@ -69,7 +69,7 @@ func (s *Service) Apply(ctx context.Context, p model.Plan) (done int, err error)
 func (s *Service) explainHalfAdd(p model.Plan, done int, err error) error {
 	created, fixedIP := false, false
 	for _, c := range p.Changes[:done] {
-		created = created || c.Kind == "command" && slices.Equal(c.Args[:min(2, len(c.Args))], s.b.AddCommand(p.AddsLimited, 1)[:2])
+		created = created || c.Kind == "command" && slices.Equal(c.Args[:min(2, len(c.Args))], s.b.AddCommand(p.AddsLimited, 1, false)[:2])
 		fixedIP = fixedIP || c.Kind == "write" && c.Path == s.ccdPath(p.AddsLimited)
 	}
 	switch {
@@ -142,7 +142,13 @@ func (s *Service) applyOne(ctx context.Context, c model.Change) error {
 		}
 		var out []byte
 		var err error
-		if c.Content != "" {
+		if c.Password != "" {
+			pw := string(c.Password)
+			out, err = s.r.RunStdin(ctx, pw+"\n"+pw+"\n", c.Args[0], c.Args[1:]...)
+			// never show it, not even filtered: a script can print the password
+			// escaped or cut in pieces
+			out = []byte("(the output is left out, because it may contain the password)")
+		} else if c.Content != "" {
 			out, err = s.r.RunStdin(ctx, c.Content, c.Args[0], c.Args[1:]...)
 		} else {
 			out, err = s.r.Run(ctx, c.Args[0], c.Args[1:]...)

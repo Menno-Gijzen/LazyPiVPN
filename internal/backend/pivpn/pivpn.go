@@ -98,7 +98,12 @@ func (p *PiVPN) OvpnPath(name string) string {
 	return path.Join(p.paths.OvpnDir, name+".ovpn")
 }
 
-func (p *PiVPN) AddCommand(name string, days int) []string {
+// AddCommand never uses "-p <password>": that puts the password in the process
+// list. Without -p and nopass, makeOVPN.sh reads it from stdin.
+func (p *PiVPN) AddCommand(name string, days int, askPassword bool) []string {
+	if askPassword {
+		return []string{"pivpn", "add", "-n", name, "-d", strconv.Itoa(days)}
+	}
 	return []string{"pivpn", "add", "-n", name, "nopass", "-d", strconv.Itoa(days)}
 }
 

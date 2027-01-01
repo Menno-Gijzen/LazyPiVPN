@@ -17,7 +17,7 @@ import (
 func addLimited(t *testing.T, e *env) model.Plan {
 	t.Helper()
 	e.snapshot(t)
-	p, err := e.svc.PlanAddLimited("guest-2", 1080, netip.Addr{}, []model.Target{tgt("192.0.2.30", "tcp", 80)})
+	p, err := e.svc.PlanAddLimited("guest-2", 1080, "", netip.Addr{}, []model.Target{tgt("192.0.2.30", "tcp", 80)})
 	if err != nil {
 		t.Fatal(err)
 	}

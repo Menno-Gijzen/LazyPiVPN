@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -22,6 +23,7 @@ const (
 // field is one single-line text input with an inline error.
 type field struct {
 	label, val, err string
+	secret          bool // drawn as dots
 }
 
 type targetRow struct{ ip, proto, ports, label field }
@@ -58,7 +60,9 @@ type form struct {
 	name     field
 	days     field
 	vpnIP    field
-	limited  bool // formEdit: the full/limited toggle (always true for formAddLimited)
+	password field // optional, add forms only
+	repeat   field // the password again
+	limited  bool  // formEdit: the full/limited toggle (always true for formAddLimited)
 	targets  []targetRow
 	targetsE string // error for the list as a whole
 	cursor   int
@@ -85,6 +89,9 @@ func (f *form) slots() []slot {
 	if f.kind == formAddLimited {
 		s = append(s, slot{f: &f.vpnIP})
 	}
+	if f.kind != formEdit {
+		s = append(s, slot{f: &f.password}, slot{f: &f.repeat})
+	}
 	if f.kind == formEdit {
 		s = append(s, slot{toggle: true})
 	}
@@ -100,7 +107,8 @@ func (f *form) slots() []slot {
 
 func (a *app) formBase(kind formKind) *form {
 	return &form{kind: kind, name: field{label: "Name"}, days: field{label: "Days", val: strconv.Itoa(defaultDays)},
-		vpnIP: field{label: "VPN IP"}, profiles: a.snap.Profiles, network: a.snap.Server.Network, used: a.snap.UsedIPs}
+		vpnIP: field{label: "VPN IP"}, password: field{label: "Password", secret: true}, repeat: field{label: "Repeat", secret: true},
+		profiles: a.snap.Profiles, network: a.snap.Server.Network, used: a.snap.UsedIPs}
 }
 
 func (a *app) openAddForm(limited bool) {
@@ -253,7 +261,7 @@ func (f *form) validate(pl planner) func() (model.Plan, error) {
 	ok := true
 	bad := func(fl *field, msg string) { fl.err, ok = msg, false }
 	f.err, f.targetsE = "", ""
-	f.name.err, f.days.err, f.vpnIP.err = "", "", ""
+	f.name.err, f.days.err, f.vpnIP.err, f.password.err, f.repeat.err = "", "", "", "", ""
 	var days int
 	if f.kind != formEdit {
 		f.name.val = strings.TrimSpace(f.name.val)
@@ -265,6 +273,11 @@ func (f *form) validate(pl planner) func() (model.Plan, error) {
 			bad(&f.days, fmt.Sprintf("days must be a number from 1 to %d", maxDays))
 		}
 		days = n
+		if err := core.ValidatePassword(f.password.val); err != nil {
+			bad(&f.password, err.Error())
+		} else if f.repeat.val != f.password.val {
+			bad(&f.repeat, "the passwords are not the same")
+		}
 	}
 	var vip netip.Addr
 	if f.kind == formAddLimited {
@@ -314,12 +327,12 @@ func (f *form) validate(pl planner) func() (model.Plan, error) {
 	if !ok {
 		return nil
 	}
-	name := f.name.val
+	name, password := f.name.val, f.password.val
 	switch f.kind {
 	case formAdd:
-		return func() (model.Plan, error) { return pl.PlanAdd(name, days) }
+		return func() (model.Plan, error) { return pl.PlanAdd(name, days, password) }
 	case formAddLimited:
-		return func() (model.Plan, error) { return pl.PlanAddLimited(name, days, vip, targets) }
+		return func() (model.Plan, error) { return pl.PlanAddLimited(name, days, password, vip, targets) }
 	}
 	acc := model.Access{Limited: f.limited, Targets: targets}
 	profile := f.profile
@@ -338,6 +351,9 @@ func (f *form) title() string {
 
 func input(fl field, focused bool) string {
 	v := fl.val
+	if fl.secret {
+		v = strings.Repeat("•", utf8.RuneCountInString(v))
+	}
 	if focused {
 		v += "▏"
 	}
@@ -376,6 +392,13 @@ func (f *form) view() (lines []string, focus int) {
 	}
 	if f.kind == formAddLimited {
 		line(&f.vpnIP, "VPN IP")
+	}
+	if f.kind != formEdit {
+		line(&f.password, "Password")
+		if f.password.val == "" && f.password.err == "" {
+			lines[len(lines)-1] += " " + styDim.Render("optional (empty = no password)")
+		}
+		line(&f.repeat, "Repeat")
 	}
 	if f.kind == formEdit {
 		if sl[f.cursor].toggle {

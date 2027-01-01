@@ -523,3 +523,12 @@ func TestChangeLines_DryRunStdinIsSummarised(t *testing.T) {
 		t.Error("step reference without a rules.v4 write")
 	}
 }
+
+func TestPreview_HidesPassword(t *testing.T) {
+	a := openPreviewFor(&fakePlanner{plan: model.Plan{Title: "Add profile carol-pad", Changes: []model.Change{{
+		Kind: "command", Args: []string{"pivpn", "add", "-n", "carol-pad", "-d", "1080"}, Password: "s3cret-word", Summary: "Create profile carol-pad"}}}})
+	mustContain(t, flat(a.View()), "$ pivpn add -n carol-pad -d 1080", "the password goes to pivpn's own prompt and is not shown")
+	if strings.Contains(a.View(), "s3cret") {
+		t.Fatal("password shown in the preview")
+	}
+}

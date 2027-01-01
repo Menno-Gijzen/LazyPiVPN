@@ -22,7 +22,7 @@ Sleep 2s
 Type "l"
 Sleep 1s
 Type "dads-tv"
-Tab 3
+Tab 5
 Sleep 300ms
 Type "192.0.2.20"
 Tab
