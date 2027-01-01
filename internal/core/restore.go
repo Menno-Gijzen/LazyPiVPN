@@ -7,6 +7,7 @@ import (
 	"io/fs"
 
 	"github.com/Menno-Gijzen/LazyPiVPN/internal/model"
+	"github.com/Menno-Gijzen/LazyPiVPN/internal/openvpn"
 )
 
 // PlanRestoreOvpn puts the .ovpn file of an active profile back. The copy that
@@ -59,11 +60,16 @@ func (s *Service) PlanRestoreOvpn(name string) (model.Plan, error) {
 	default:
 		return model.Plan{}, fmt.Errorf("read ccd for %s: %w", name, err)
 	}
-	return s.newPlan(st, title, []model.Change{
+	// ... and it adds that IP to Pi-hole's client names
+	names, err := s.nameChanges(name, openvpn.ParseCCD(raw).VPNIP, true)
+	if err != nil {
+		return model.Plan{}, err
+	}
+	return s.newPlan(st, title, append([]model.Change{
 		{Kind: "command", Args: s.b.RemakeOvpnCommand(name), Summary: "Make the .ovpn file again with pivpn, with the same certificate (" + why + ")"},
 		ccd,
 		{Kind: "command", Args: []string{"test", "-s", dst}, Summary: "Check that " + dst + " was made"},
-	}, false)
+	}, names...), false)
 }
 
 // keptOvpn reports whether PiVPN's own copy of the .ovpn file can be used, and

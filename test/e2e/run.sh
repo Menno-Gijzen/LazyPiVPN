@@ -156,6 +156,14 @@ hang_up()   { docker exec "$P-$1" pkill -x openvpn || true; wait_for 10 hung_up 
 get() { docker exec "$P-$1" curl -sf -o /dev/null --connect-timeout 2 -m 3 "http://$2/"; }
 reaches() { if wait_for 5 get "$1" "$2"; then ok "$1 reaches $2"; else bad "$1 cannot reach $2"; fi; }
 blocked() { if get "$1" "$2"; then bad "$1 reaches $2, which must be blocked"; else ok "$1 cannot reach $2"; fi; }
+# named <profile>: Pi-hole's stand-in knows it by its VPN IP, and by no other
+named() {
+  local ip got; ip=$(srv awk '/^ifconfig-push/ {ip=$2} END {print ip}' "/etc/openvpn/ccd/$1")
+  got=$(ask "$1.pivpn")
+  if [[ -n $ip && $got == "$ip" && $(ask -x "$ip") == "$1.pivpn." ]]; then ok "Pi-hole knows $1 as $ip"
+  else bad "Pi-hole has ${got//$'\n'/ and } for $1, which has ${ip:-no address}"; fi
+}
+ask() { srv dig +short +tries=1 +time=2 -p 5353 @127.0.0.1 "$@"; }
 must_connect() { # device profile [password]
   give "$1" "$2"; if dial "$1" "${3:-}"; then ok "$1 connects"; else docker exec "$P-$1" tail -20 /root/log || true; die "$1 cannot connect"; fi; }
 
@@ -194,6 +202,11 @@ setup() {
   srv systemd-run -q --unit=pi-web python3 -m http.server 8000 -d /var/empty
   wait_for 10 srv systemctl is-active openvpn@server || die "OpenVPN does not run"
   ok "PiVPN runs"
+  # Pi-hole's DNS server is dnsmasq; PiVPN points it to this file
+  srv sh -ec '
+    : > /etc/pivpn/hosts.openvpn
+    printf "[Service]\nExecStart=/usr/local/bin/pihole-FTL -k -p 5353 -R -h --addn-hosts=/etc/pivpn/hosts.openvpn\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/pihole-FTL.service
+    systemctl enable -q --now pihole-FTL'
 }
 
 # ---------- tests, in order: each one builds on the server the last one left ----------
@@ -224,6 +237,11 @@ t_limited() {
   blocked tv $NAS:81; blocked tv $OTHER:80; blocked tv 10.8.0.1:8000; blocked tv $PI:8000
   reaches laptop $NAS:81 # the limits are for the tv only
   refresh; pick tv; see "limited"
+  named laptop; named tv
+  # an address left by a version that did not correct it
+  srv sh -c 'sed -i "s/.* tv.pivpn/10.8.0.77 tv.pivpn/" /etc/pivpn/hosts.openvpn; killall -SIGHUP pihole-FTL'
+  refresh; pick tv; keys e; sleep 0.5; keys Enter; apply
+  named tv
 }
 
 t_hooks() {
@@ -278,6 +296,7 @@ t_restore() {
   srv sh -c 'rm /etc/openvpn/easy-rsa/pki/tv.ovpn'
   refresh; pick tv; keys x; apply; keys o; apply
   must_connect tv tv; reaches tv $NAS:80; blocked tv $NAS:81
+  named tv
   if srv test -e /home/pi/ovpns/phone.ovpn; then # made again, it must keep its password
     srv rm /home/pi/ovpns/phone.ovpn /etc/openvpn/easy-rsa/pki/phone.ovpn
     refresh; pick phone; keys o; apply
@@ -332,6 +351,7 @@ t_revoke() {
   if dial laptop; then bad "the revoked laptop still connects"
   elif srv journalctl -u openvpn@server --since "@$since" -o cat | grep -q 'TLS CRYPT V2 VERIFY SCRIPT ERROR\|certificate revoked'; then ok "the revoked laptop is refused"
   else bad "the laptop is refused, but the server does not say why"; fi
+  [[ -z $(ask laptop.pivpn) ]] && ok "Pi-hole forgot laptop" || bad "Pi-hole still knows laptop"
   must_connect tv tv; reaches tv $NAS:80; blocked tv $NAS:81
 }
 
