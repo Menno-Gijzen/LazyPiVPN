@@ -84,8 +84,11 @@ func TestDetect_MissingSetupVars(t *testing.T) {
 
 func TestCommands(t *testing.T) {
 	b, _ := Detect(config.Config{}, setup(t, nil))
-	if got, want := b.AddCommand("alice-phone", 1080), []string{"pivpn", "add", "-n", "alice-phone", "nopass", "-d", "1080"}; !reflect.DeepEqual(got, want) {
+	if got, want := b.AddCommand("alice-phone", 1080, false), []string{"pivpn", "add", "-n", "alice-phone", "nopass", "-d", "1080"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("add = %v", got)
+	}
+	if got, want := b.AddCommand("alice-phone", 1080, true), []string{"pivpn", "add", "-n", "alice-phone", "-d", "1080"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("add with password = %v", got)
 	}
 	if got, want := b.RevokeCommand("alice-phone"), []string{"pivpn", "revoke", "-y", "alice-phone"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("revoke = %v", got)

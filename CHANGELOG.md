@@ -4,6 +4,10 @@ Notable changes per release. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+### Added
+
+- Optional password when adding a profile, so a copied `.ovpn` file is not enough to connect.
+
 ## v0.3.0 - 2027-01-01
 
 ### Added

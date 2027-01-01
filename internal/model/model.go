@@ -63,11 +63,20 @@ type ServerInfo struct {
 // listed in the CRL at Path, if set).
 type ChangeKind string
 
+// Secret is text that must not be shown or logged; printing it gives "[hidden]".
+type Secret string
+
+func (Secret) String() string   { return "[hidden]" }
+func (Secret) GoString() string { return "[hidden]" }
+
 type Change struct {
 	Kind          ChangeKind
 	Path, Content string
 	Args          []string
 	Summary       string
+	// Password answers the password prompt of a "command", which asks for it
+	// twice ("" = no prompt). It goes to stdin, never into Args or Content.
+	Password Secret
 	// Perm is the file mode for "write" changes (0 = caller's default).
 	Perm fs.FileMode
 	// TolerateExit1 marks a "command" whose exit status 1 is not a failure,

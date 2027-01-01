@@ -121,7 +121,7 @@ func TestAddLimited_FailureAfterPivpnSaysFullAccess(t *testing.T) {
 	for _, pivpnFails := range []bool{false, true} {
 		e := newEnv(t, nil)
 		e.snapshot(t)
-		p, err := e.svc.PlanAddLimited("carol-pad", 30, netip.Addr{}, []model.Target{tgt("192.0.2.20", "")})
+		p, err := e.svc.PlanAddLimited("carol-pad", 30, "", netip.Addr{}, []model.Target{tgt("192.0.2.20", "")})
 		if err != nil {
 			t.Fatal(err)
 		}

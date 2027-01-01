@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Menno-Gijzen/LazyPiVPN/internal/access"
 	"github.com/Menno-Gijzen/LazyPiVPN/internal/backend"
@@ -92,6 +94,9 @@ type Service struct {
 	jErr     error
 }
 
+// maxPassword is pivpn's limit, in bytes: what it counts depends on the locale.
+const maxPassword = 1024
+
 const journalTTL = 60 * time.Second
 
 func New(cfg config.Config, b backend.Backend, fsys sys.FS, r sys.Runner, now func() time.Time) *Service {
@@ -113,6 +118,23 @@ func ValidateName(name string, existing []model.Profile) error {
 			}
 			return fmt.Errorf("a profile named %q already exists", name)
 		}
+	}
+	return nil
+}
+
+// ValidatePassword checks the password of a new profile ("" = none) against
+// what pivpn's prompt accepts. Its errors never contain the password.
+func ValidatePassword(pw string) error {
+	switch {
+	case pw == "":
+		return nil
+	case !utf8.ValidString(pw) || strings.ContainsFunc(pw, unicode.IsControl):
+		return errors.New("password cannot contain control characters, such as a tab or a new line")
+	case strings.HasPrefix(pw, " ") || strings.HasSuffix(pw, " "):
+		// pivpn would drop it, and the user would not know the real password
+		return errors.New("password cannot start or end with a space")
+	case utf8.RuneCountInString(pw) < 4 || len(pw) > maxPassword:
+		return fmt.Errorf("password must be 4 to %d characters", maxPassword)
 	}
 	return nil
 }

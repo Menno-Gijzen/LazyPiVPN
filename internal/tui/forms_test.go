@@ -21,7 +21,7 @@ func typeText(a *app, s string) *app {
 // fillLimited fills the add-limited form: name, then the first target row.
 func fillLimited(a *app, name, ip, proto, ports, label string) *app {
 	a = typeText(a, name)
-	a = send(a, "tab", "tab", "tab") // days, vpn ip, first target ip
+	a = send(a, "tab", "tab", "tab", "tab", "tab") // days, vpn ip, password, repeat, first target ip
 	a = typeText(a, ip)
 	a = send(a, "tab")
 	a = typeText(a, proto)
@@ -164,8 +164,8 @@ func TestEditForm_FullToLimitedNeedsTarget(t *testing.T) {
 
 func TestForm_AddAndDeleteRows(t *testing.T) {
 	a := send(fakeApp(&fakePlanner{}), "l")
-	a = send(a, "tab", "tab", "tab", "tab", "tab", "tab", "tab") // to "+ add target"
-	a = send(a, "enter")                                         // adds row 2, focus on it
+	a = send(a, "tab", "tab", "tab", "tab", "tab", "tab", "tab", "tab", "tab") // to "+ add target"
+	a = send(a, "enter")                                                       // adds row 2, focus on it
 	if len(a.form.targets) != 2 {
 		t.Fatalf("rows = %d", len(a.form.targets))
 	}
@@ -233,5 +233,58 @@ func TestParsePorts_SpacesAroundCommas(t *testing.T) {
 	got, err := parsePorts("443, 8443 ,22")
 	if err != nil || len(got) != 3 || got[0] != 443 || got[1] != 8443 || got[2] != 22 {
 		t.Errorf("got %v %v", got, err)
+	}
+}
+
+func TestAddForms_Password(t *testing.T) {
+	const pw = "s3cret: word"
+	for _, tc := range []struct {
+		key  string
+		tabs int // from Name to Password
+		plan string
+		arg  int
+	}{{"a", 2, "add", 2}, {"l", 3, "addLimited", 4}} {
+		t.Run(tc.plan, func(t *testing.T) {
+			f := &fakePlanner{plan: samplePlan()}
+			a := typeText(send(fakeApp(f), tc.key), "carol-pad")
+			mustContain(t, formText(a), "optional (empty = no password)")
+			for range tc.tabs {
+				a = send(a, "tab")
+			}
+			a = typeText(a, pw)
+			a = send(a, "tab")
+			a = typeText(a, "other")
+			if tc.key == "l" {
+				a = send(a, "tab")
+				a = typeText(a, "192.0.2.50")
+			}
+			fm := a.form
+			a = send(a, "enter")
+			mustContain(t, a.View(), "the passwords are not the same", "••••")
+			if len(f.plans) != 0 || &fm.repeat != fm.slots()[fm.cursor].f {
+				t.Fatalf("plans %v, cursor %d", f.plans, fm.cursor)
+			}
+			a = send(a, "ctrl+u")
+			a = typeText(a, pw)
+			if v := a.View(); strings.Contains(v, "s3cret") || strings.Contains(v, "other") {
+				t.Fatalf("password shown:\n%s", v)
+			}
+			a = send(a, "enter")
+			if len(f.plans) != 1 || f.plans[0] != tc.plan || f.lastArgs[tc.arg] != pw {
+				t.Fatalf("plans %v args %v", f.plans, f.lastArgs)
+			}
+		})
+	}
+}
+
+func TestAddForm_RejectsBadPassword(t *testing.T) {
+	f := &fakePlanner{plan: samplePlan()}
+	a := typeText(send(fakeApp(f), "a"), "carol-pad")
+	a = typeText(send(a, "tab", "tab"), "abc")
+	a = typeText(send(a, "tab"), "abc")
+	a = send(a, "enter")
+	mustContain(t, a.View(), "password must be 4 to 1024 characters")
+	if len(f.plans) != 0 {
+		t.Error("planned with a short password")
 	}
 }
