@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"github.com/Menno-Gijzen/LazyPiVPN/internal/core"
 	"github.com/Menno-Gijzen/LazyPiVPN/internal/sys"
 	"github.com/Menno-Gijzen/LazyPiVPN/internal/tui"
+	"github.com/Menno-Gijzen/LazyPiVPN/testdata"
 )
 
 func main() {
@@ -29,32 +29,54 @@ func main() {
 
 func run() error {
 	envFile := flag.String("env", "", "path to .env file")
-	fixture := flag.String("fixture", "", "demo mode: run against a copy of this directory tree (e.g. testdata/root); no root needed, nothing is changed")
+	demo := flag.Bool("demo", false, "try lazypivpn on a made-up server; no root needed, nothing is changed")
+	fixture := flag.String("fixture", "", "like --demo, but on a copy of this directory tree (e.g. testdata/demo)")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 
-	if *fixture == "" && os.Geteuid() != 0 {
-		return fmt.Errorf(`lazypivpn needs root: run "sudo lazypivpn"`)
+	if *showVersion {
+		fmt.Println("lazypivpn", versionString())
+		return nil
 	}
-	cfg, info, err := config.LoadInfo(*envFile)
-	if err != nil {
+	if err := checkFlags(*demo, *fixture, *envFile); err != nil {
 		return err
+	}
+	sandbox := *demo || *fixture != "" // work on a throw-away copy, run no real commands
+	if !sandbox && os.Geteuid() != 0 {
+		return fmt.Errorf(`lazypivpn needs root: run "sudo lazypivpn" (or try "lazypivpn --demo")`)
 	}
 
 	var (
 		fsys   sys.FS
 		runner sys.Runner = sys.ExecRunner{}
+		now               = time.Now
 	)
-	if *fixture != "" {
-		// work on a throw-away copy so demo changes never touch the fixture
+	if sandbox {
+		// work on a throw-away copy so demo changes never touch the source
 		tmp, err := os.MkdirTemp("", "lazypivpn-fixture-")
 		if err != nil {
 			return err
 		}
 		defer os.RemoveAll(tmp)
-		if err := copyTree(*fixture, tmp); err != nil {
-			return fmt.Errorf("fixture %s: %w", *fixture, err)
+		src, name := testdata.Demo(), "demo"
+		if *fixture != "" {
+			src, name = os.DirFS(*fixture), *fixture
 		}
-		fsys, runner = sys.FS{Root: tmp}, &sys.FixtureRunner{Dir: tmp}
+		if err := copyTree(src, tmp); err != nil {
+			return fmt.Errorf("fixture %s: %w", name, err)
+		}
+		if *demo {
+			now = demoClock()
+			if *envFile, err = demoConfig(tmp); err != nil {
+				return err
+			}
+		}
+		fsys, runner = sys.FS{Root: tmp}, &sys.FixtureRunner{Dir: tmp, Now: now}
+	}
+
+	cfg, info, err := config.LoadInfo(*envFile)
+	if err != nil {
+		return err
 	}
 
 	// build makes the service and client environment for a configuration; the
@@ -64,8 +86,8 @@ func run() error {
 		if err != nil {
 			return nil, tui.ClientEnv{}, err
 		}
-		svc := core.New(cfg, b, fsys, runner, time.Now)
-		if *fixture != "" { // demo: there is no OpenVPN to talk to
+		svc := core.New(cfg, b, fsys, runner, now)
+		if sandbox { // there is no OpenVPN to talk to
 			svc.SetDisconnector(func(context.Context, string, string) error { return nil })
 		}
 		return svc, tui.ClientEnv{
@@ -86,8 +108,8 @@ func run() error {
 	if envPath, err = filepath.Abs(envPath); err != nil {
 		return err
 	}
-	if *fixture != "" {
-		// demo: edits go to a file inside the temp copy, seeded from the loaded one
+	if sandbox {
+		// edits go to a file inside the temp copy, seeded from the loaded one
 		real := envPath
 		envPath = "/lazypivpn.env"
 		if info.File != "" {
@@ -105,7 +127,7 @@ func run() error {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
-	p := tea.NewProgram(tui.New(svc, tui.WithClientEnv(env), tui.WithSettings(tui.SettingsEnv{
+	p := tea.NewProgram(tui.New(svc, tui.WithClientEnv(env), tui.WithClock(now), tui.WithSettings(tui.SettingsEnv{
 		FS: fsys, Cfg: cfg, Info: info, Path: envPath, Reload: build,
 	})), tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithoutSignalHandler())
 	go func() {
@@ -118,24 +140,4 @@ func run() error {
 	// and input failed): let the plan finish before the process exits.
 	tui.WaitApply(m)
 	return err
-}
-
-func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(src, p)
-		if d.IsDir() {
-			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
-	})
 }

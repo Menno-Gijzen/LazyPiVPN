@@ -1,24 +1,35 @@
-.PHONY: test build pi release deploy
+.PHONY: test build pi release gif deploy
 
 BIN := dist/lazypivpn-linux-arm64
+# Shown by `lazypivpn --version`. The release workflow passes the tag.
+# A tag name can hold shell characters, so only plain ones are kept.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+LDFLAGS := -s -w -X main.version=$(VERSION)
 
 test:
 	go test ./... && go vet ./...
 
 build:
-	go build -o dist/lazypivpn ./cmd/lazypivpn
+	go build -ldflags "$(LDFLAGS)" -o dist/lazypivpn ./cmd/lazypivpn
 
 pi:
-	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/lazypivpn
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/lazypivpn
 
 # Release binaries for GitHub, plus their checksums: dist/release/.
 # armv6 also runs on armv7 (every Pi with a 32-bit OS).
 release: test
 	rm -rf dist/release && mkdir -p dist/release
-	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/release/lazypivpn-linux-arm64 ./cmd/lazypivpn
-	GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/release/lazypivpn-linux-armv6 ./cmd/lazypivpn
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/release/lazypivpn-linux-amd64 ./cmd/lazypivpn
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/release/lazypivpn-linux-arm64 ./cmd/lazypivpn
+	GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/release/lazypivpn-linux-armv6 ./cmd/lazypivpn
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/release/lazypivpn-linux-amd64 ./cmd/lazypivpn
 	cd dist/release && sha256sum lazypivpn-linux-* > SHA256SUMS
+
+# Records docs/img/demo.gif from docs/demo.tape (needs Docker).
+VHS := ghcr.io/charmbracelet/vhs:v2.0.1
+gif:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/gif/lazypivpn ./cmd/lazypivpn
+	docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e TZ=Europe/Amsterdam \
+		-e PATH=/vhs/dist/gif:/usr/local/bin:/usr/bin:/bin -v "$(CURDIR):/vhs" $(VHS) docs/demo.tape
 
 # Copies the arm64 binary to the target named in .env (LAZYPIVPN_DEPLOY_TARGET=user@host).
 deploy: pi
