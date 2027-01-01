@@ -24,6 +24,11 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      # The name ends up in a build command.
+      - name: Tag must look like v1.2.3
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
+
       - name: Tag must be on main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
 
