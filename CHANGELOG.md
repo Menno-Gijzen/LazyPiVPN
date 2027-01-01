@@ -4,6 +4,10 @@ Notable changes per release. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+### Added
+
+- Restore a missing `.ovpn` file with `o`. The profile keeps its certificate, VPN IP and limits.
+
 ## v0.3.0 - 2027-01-01
 
 ### Added

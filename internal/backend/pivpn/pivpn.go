@@ -110,3 +110,26 @@ func (p *PiVPN) AddCommand(name string, days int) []string {
 func (p *PiVPN) RevokeCommand(name string) []string {
 	return []string{"pivpn", "revoke", "-y", name}
 }
+
+// KeptOvpnPath is the copy makeOVPN.sh leaves in the easy-rsa directory.
+func (p *PiVPN) KeptOvpnPath(name string) string {
+	return path.Join(p.paths.PKIDir, name+".ovpn")
+}
+
+func (p *PiVPN) ClientTemplatePath() string { return path.Join(p.paths.PKIDir, "Default.txt") }
+
+func (p *PiVPN) KeyFiles(name string) []string {
+	return []string{path.Join(p.paths.PKIDir, "issued", name+".crt"), path.Join(p.paths.PKIDir, "private", name+".key")}
+}
+
+// RestoreOvpnCommand gives the file the owner and mode that makeOVPN.sh uses.
+func (p *PiVPN) RestoreOvpnCommand(name string) []string {
+	u := p.paths.InstallUser
+	return []string{"install", "-T", "-m", "640", "-o", u, "-g", u, p.KeptOvpnPath(name), p.OvpnPath(name)}
+}
+
+// RemakeOvpnCommand also appends a new ifconfig-push to the profile's ccd
+// file; callers must put that file back.
+func (p *PiVPN) RemakeOvpnCommand(name string) []string {
+	return []string{"pivpn", "add", "-o", "-n", name}
+}

@@ -10,7 +10,7 @@ func (h hint) text() string { return h.key + " " + h.label }
 var helpHints = []hint{
 	{"tab", "focus"}, {"1/2/3", "focus panel"}, {"j/k", "move"},
 	{"a", "add"}, {"l", "add limited"}, {"e", "access"}, {"d", "revoke"}, {"D", "disconnect"},
-	{"c", "copy scp"}, {"q", "qr"}, {"x", "remove .ovpn"},
+	{"c", "copy scp"}, {"q", "qr"}, {"x", "remove .ovpn"}, {"o", "restore .ovpn"},
 	{"v", "show/hide revoked"}, {"F", "repair firewall"}, {"T", "take over rules"},
 	{"s", "settings"}, {"r", "refresh"}, {"?", "help"}, {"Q", "quit"},
 }
@@ -26,6 +26,8 @@ func (a *app) hints() []hint {
 			h = append(h, hint{"e", "access"}, hint{"d", "revoke"})
 			if p.OvpnPath != "" {
 				h = append(h, hint{"c", "copy scp"}, hint{"q", "qr"})
+			} else {
+				h = append(h, hint{"o", "restore .ovpn"})
 			}
 		}
 		if p.OvpnPath != "" {

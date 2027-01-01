@@ -24,6 +24,7 @@ type planner interface {
 	PlanEditAccess(name string, a model.Access) (model.Plan, error)
 	PlanRevoke(name string) (model.Plan, error)
 	PlanRemoveOvpn(name string) (model.Plan, error)
+	PlanRestoreOvpn(name string) (model.Plan, error)
 	PlanDisconnect(name string) (model.Plan, error)
 	PlanRepairHooks() (model.Plan, error)
 	PlanTakeover(c access.Candidate) (model.Plan, error)

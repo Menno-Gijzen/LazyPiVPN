@@ -101,8 +101,8 @@ func (a *app) profileDetails(p model.Profile) []string {
 		l = append(l, kv(".ovpn", p.OvpnPath))
 	} else if !p.Revoked {
 		// two lines: the details box truncates, it does not wrap
-		l = append(l, kv("File", styDim.Render("not on Pi (removed) —")),
-			kv("", styDim.Render("PiVPN keeps a copy in its easy-rsa folder")))
+		l = append(l, kv("File", styDim.Render("not on the Pi —")),
+			kv("", styDim.Render("press o to restore it")))
 	} else {
 		l = append(l, kv(".ovpn", styDim.Render("not on the Pi")))
 	}

@@ -16,4 +16,15 @@ type Backend interface {
 	RevokeCommand(name string) []string
 	// OvpnPath is where the client's .ovpn file lives.
 	OvpnPath(name string) string
+	// KeptOvpnPath is the second copy of the .ovpn file that the backend keeps.
+	KeptOvpnPath(name string) string
+	// ClientTemplatePath is the text every new .ovpn file starts with.
+	ClientTemplatePath() string
+	// KeyFiles are the files needed to make an .ovpn file again.
+	KeyFiles(name string) []string
+	// RestoreOvpnCommand returns the argv that copies KeptOvpnPath to OvpnPath.
+	RestoreOvpnCommand(name string) []string
+	// RemakeOvpnCommand returns the argv that makes the .ovpn file again for
+	// the existing certificate.
+	RemakeOvpnCommand(name string) []string
 }
