@@ -20,6 +20,16 @@ go run ./cmd/lazypivpn --fixture testdata/demo
 
 This works on a temporary copy of a made-up server, and no real commands are run.
 
+## Test against a real PiVPN
+
+```sh
+make e2e
+```
+
+This installs PiVPN in a container and drives the real lazypivpn there with key presses. Other containers are the devices and the home network behind the server, so it checks what a device can really reach: full and limited profiles, the firewall repair, disconnecting, restoring an `.ovpn`, a server restart and revoking. It takes about 2 minutes and needs Docker 29 or newer. Your own firewall is not touched, and no container runs in privileged mode.
+
+`KEEP=1 make e2e` leaves the containers running, so you can look around in them. `SRC=<folder> make e2e` tests another checkout, and runs with a different `RUN` (0 to 3) can go side by side. It does not cover a Raspberry Pi itself (ARM, Raspberry Pi OS) or phone apps.
+
 ## Before you open a pull request
 
 ```sh
