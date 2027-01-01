@@ -25,7 +25,7 @@ func (s *Service) PlanRestoreOvpn(name string) (model.Plan, error) {
 	if p.OvpnPath != "" {
 		return model.Plan{}, fmt.Errorf("%s already has an .ovpn file: %s", name, p.OvpnPath)
 	}
-	if !p.Expires.IsZero() && !s.now().Before(p.Expires) {
+	if p.Expired(s.now()) {
 		return model.Plan{}, fmt.Errorf("the certificate of %s expired on %s, so its .ovpn file would not work; add a new profile", name, p.Expires.Format("2006-01-02"))
 	}
 	title, dst := "Restore .ovpn of "+name, s.b.OvpnPath(name)

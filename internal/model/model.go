@@ -39,6 +39,12 @@ type Profile struct {
 	LastSeenKnown               bool
 }
 
+// Expired reports whether the certificate has ended. It compares the end date,
+// because the easy-rsa index says "V" until `easyrsa update-db` runs.
+func (p Profile) Expired(now time.Time) bool {
+	return !p.Expires.IsZero() && !now.Before(p.Expires)
+}
+
 type EventKind string // "connect", "disconnect", "timeout"
 
 type LogEvent struct {

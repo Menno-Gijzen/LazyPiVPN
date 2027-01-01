@@ -29,7 +29,7 @@ Give dad's TV access to Jellyfin and nothing else. See who is connected, add or 
 
 | | |
 |---|---|
-| 👀 **See everything at a glance** | All profiles with status (connected, idle, revoked), VPN IP, real IP, connected since, traffic, expiry and *last seen* — plus a live connect/disconnect log. |
+| 👀 **See everything at a glance** | All profiles with status (connected, idle, expired, revoked), VPN IP, real IP, connected since, traffic, expiry (with a warning from 30 days ahead) and *last seen* — plus a live connect/disconnect log. |
 | ➕ **Add profiles** | A normal full-access profile, or a **limited** one. |
 | 🔒 **Limit a profile to specific hosts and ports** | "My dad's tablet may reach the media server on port 8080 and the photo server on 80/443 — nothing else." lazypivpn writes the firewall rules and a split-tunnel client config for you. |
 | 🗑️ **Revoke profiles safely** | Revokes through PiVPN, kicks the device off immediately, and cleans up its firewall rules. |

@@ -8,6 +8,7 @@ Notable changes per release. Versions follow [semantic versioning](https://semve
 
 - Restore a missing `.ovpn` file with `o`. The profile keeps its certificate, VPN IP and limits.
 - Optional password when adding a profile, so a copied `.ovpn` file is not enough to connect.
+- Expired profiles show as `expired`, and the list and details warn from 30 days before a certificate ends.
 
 ### Fixed
 

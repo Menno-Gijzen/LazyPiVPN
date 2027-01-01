@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -252,5 +254,33 @@ func TestSnapshot_OlderResultNeverReplacesNewer(t *testing.T) {
 	}
 	if p, _ := st.find("alice-phone"); p.VPNIP != netip.MustParseAddr("10.8.0.9") {
 		t.Fatalf("older snapshot replaced the newer one: alice at %s", p.VPNIP)
+	}
+}
+
+// A renewed certificate leaves the old one in the index.
+func TestSnapshot_RenewedCertificateWins(t *testing.T) {
+	const oldCert, newCert = "E\t250101000000Z\t\t0A1B40\tunknown\t/CN=carol\n", "V\t300101000000Z\t\t0A1B41\tunknown\t/CN=carol\n"
+	for _, lines := range []string{oldCert + newCert, newCert + oldCert} {
+		e := newEnv(t, nil)
+		p := filepath.Join(e.root, "etc/openvpn/easy-rsa/pki/index.txt")
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, append(b, lines...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, pr := range e.snapshot(t).Profiles {
+			if pr.Name == "carol" {
+				found = true
+				if pr.Expires.Year() != 2030 {
+					t.Errorf("carol expires %v, want the renewed certificate's 2030", pr.Expires)
+				}
+			}
+		}
+		if !found {
+			t.Error("carol missing")
+		}
 	}
 }

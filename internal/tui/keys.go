@@ -26,7 +26,7 @@ func (a *app) hints() []hint {
 			h = append(h, hint{"e", "access"}, hint{"d", "revoke"})
 			if p.OvpnPath != "" {
 				h = append(h, hint{"c", "copy scp"}, hint{"q", "qr"})
-			} else {
+			} else if !p.Expired(a.now()) {
 				h = append(h, hint{"o", "restore .ovpn"})
 			}
 		}

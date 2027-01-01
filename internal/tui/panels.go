@@ -99,14 +99,49 @@ func (a *app) serverPanel(w, h int) string {
 	return box("[1] Server", lines, w, h, a.focus == 1)
 }
 
-func profileRow(p model.Profile) string {
-	switch {
-	case p.Revoked:
+func (a *app) profileRow(p model.Profile) string {
+	if p.Revoked {
 		return styDim.Render("✗ " + p.Name)
-	case p.Session != nil:
-		return styConnected.Render("●") + " " + p.Name + limitedTag(p)
 	}
-	return "○ " + p.Name + limitedTag(p)
+	mark := "○"
+	switch {
+	case p.Session != nil:
+		mark = styConnected.Render("●")
+	case p.Expired(a.now()):
+		mark = styErr.Render("!")
+	}
+	row := mark + " " + p.Name
+	// a narrow panel cuts off the end of the row, so the warnings come first
+	if p.LimitsOff {
+		return row + limitedTag(p) + a.expiryTag(p)
+	}
+	return row + a.expiryTag(p) + limitedTag(p)
+}
+
+const (
+	day = 24 * time.Hour
+	// expiryWarning is how long before its end date a certificate gets a warning.
+	expiryWarning = 30 * day
+)
+
+// expiresSoon returns the whole days left, and whether that needs a warning.
+func (a *app) expiresSoon(p model.Profile) (days int, soon bool) {
+	left := p.Expires.Sub(a.now())
+	return int(left / day), !p.Expires.IsZero() && left > 0 && left <= expiryWarning
+}
+
+func (a *app) expiryTag(p model.Profile) string {
+	if p.Expired(a.now()) {
+		return " " + styErr.Render("[expired]")
+	}
+	days, soon := a.expiresSoon(p)
+	switch {
+	case !soon:
+		return ""
+	case days == 0:
+		return " " + styWarn.Render("[<1d left]")
+	}
+	return " " + styWarn.Render(fmt.Sprintf("[%dd left]", days))
 }
 
 func limitedTag(p model.Profile) string {
@@ -147,7 +182,7 @@ func (a *app) profilesPanel(w, h int) string {
 			title = fmt.Sprintf("[2] Profiles (%d, %d revoked hidden)", len(ps), n)
 		}
 	}
-	return a.listPanel(title, ps, 2, w, h, profileRow)
+	return a.listPanel(title, ps, 2, w, h, a.profileRow)
 }
 
 func (a *app) connectedPanel(w, h int) string {
