@@ -151,6 +151,8 @@ gh attestation verify lazypivpn-linux-arm64 --repo Menno-Gijzen/LazyPiVPN \
   --signer-workflow Menno-Gijzen/LazyPiVPN/.github/workflows/release.yml
 ```
 
+No error means the check passed. You need to be logged in with `gh auth login`. If gh says `unknown command "attestation"`, it is too old (the 2.46 packaged by Ubuntu, for example); install the current version from the link above.
+
 ### With `go install`, on the server itself
 
 Needs v0.1.1 or later, and the Go version from `go.mod`:
