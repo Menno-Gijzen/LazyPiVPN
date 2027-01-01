@@ -70,8 +70,13 @@ func (a *app) profileDetails(p model.Profile) []string {
 			s += " on " + p.RevokedAt.Local().Format(dateFmt)
 		}
 		l = append(l, kv("Status", styDim.Render(s)))
+	case p.Session != nil && p.Expired(a.now()):
+		// the session lasts until OpenVPN checks the certificate again
+		l = append(l, kv("Status", styConnected.Render("connected")+", "+styErr.Render("certificate expired")))
 	case p.Session != nil:
 		l = append(l, kv("Status", styConnected.Render("connected")))
+	case p.Expired(a.now()):
+		l = append(l, kv("Status", styErr.Render("expired")))
 	default:
 		l = append(l, kv("Status", "idle"))
 	}
@@ -82,7 +87,7 @@ func (a *app) profileDetails(p model.Profile) []string {
 		l = append(l, kv("Created", p.Created.Local().Format(dateFmt)))
 	}
 	if !p.Expires.IsZero() {
-		l = append(l, kv("Expires", p.Expires.Local().Format(dateFmt)))
+		l = append(l, kv("Expires", p.Expires.Local().Format(dateFmt)+a.expiryNote(p)))
 	}
 	if s := p.Session; s != nil {
 		l = append(l,
@@ -99,7 +104,7 @@ func (a *app) profileDetails(p model.Profile) []string {
 	}
 	if p.OvpnPath != "" {
 		l = append(l, kv(".ovpn", p.OvpnPath))
-	} else if !p.Revoked {
+	} else if !p.Revoked && !p.Expired(a.now()) {
 		// two lines: the details box truncates, it does not wrap
 		l = append(l, kv("File", styDim.Render("not on the Pi —")),
 			kv("", styDim.Render("press o to restore it")))
@@ -107,6 +112,26 @@ func (a *app) profileDetails(p model.Profile) []string {
 		l = append(l, kv(".ovpn", styDim.Render("not on the Pi")))
 	}
 	return l
+}
+
+// expiryNote follows the end date of a certificate that needs attention.
+func (a *app) expiryNote(p model.Profile) string {
+	if p.Revoked {
+		return ""
+	}
+	if p.Expired(a.now()) {
+		return " " + styErr.Render("(expired)")
+	}
+	days, soon := a.expiresSoon(p)
+	switch {
+	case !soon:
+		return ""
+	case days == 0:
+		return " " + styWarn.Render("(less than a day left)")
+	case days == 1:
+		return " " + styWarn.Render("(1 day left)")
+	}
+	return " " + styWarn.Render(fmt.Sprintf("(%d days left)", days))
 }
 
 func (a *app) lastSeen(p model.Profile) string {

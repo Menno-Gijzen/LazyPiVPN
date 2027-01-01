@@ -287,10 +287,11 @@ func (s *Service) snapshot(ctx context.Context, force bool) (Snapshot, error) {
 	}
 	st.rulesV4 = rulesV4
 
-	// profiles: PKI certs, a valid (non-revoked) entry wins over a revoked duplicate
+	// profiles: PKI certs, a non-revoked entry wins over a revoked
+	// duplicate, and a renewed certificate over the one it replaced
 	byName := map[string]*model.Profile{}
 	for _, c := range certs {
-		if old, dup := byName[c.Name]; dup && !old.Revoked {
+		if old, dup := byName[c.Name]; dup && !old.Revoked && (c.Revoked || !c.Expires.After(old.Expires)) {
 			continue
 		}
 		byName[c.Name] = &model.Profile{
