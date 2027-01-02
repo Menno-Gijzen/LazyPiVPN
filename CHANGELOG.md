@@ -2,7 +2,9 @@
 
 Notable changes per release. Versions follow [semantic versioning](https://semver.org); before 1.0, a minor version can change behavior.
 
-## Unreleased
+## v0.4.0 - 2027-01-02
+
+Updating is recommended if you use limited profiles, especially on a fresh PiVPN or together with Docker.
 
 ### Added
 
